@@ -18,7 +18,8 @@ data class RoyallAdbEndpoint(
     val host: String,
     val port: Int,
     val type: RoyallAdbEndpointType,
-    val isThisDevice: Boolean
+    val isThisDevice: Boolean,
+    val serviceName: String
 ) {
     val id: String get() = host + ":" + port + ":" + type.name
 }
@@ -100,7 +101,8 @@ class RoyallAdbMdnsDiscovery(
                                 host = address,
                                 port = info.port,
                                 type = endpointType,
-                                isThisDevice = isLocalAddress(address)
+                                isThisDevice = isLocalAddress(address),
+                serviceName = info.serviceName
                             )
                             mainHandler.post { if (running.get()) listener.onEndpointFound(endpoint) }
                         }
@@ -118,7 +120,8 @@ class RoyallAdbMdnsDiscovery(
                     host = address,
                     port = serviceInfo.port,
                     type = endpointType,
-                    isThisDevice = isLocalAddress(address)
+                    isThisDevice = isLocalAddress(address),
+                    serviceName = serviceInfo.serviceName
                 )
                 mainHandler.post { listener.onEndpointLost(endpoint) }
             }
