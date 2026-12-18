@@ -6,6 +6,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -100,6 +102,9 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var connected by remember { mutableStateOf(manager.connected()) }
     var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var qrServiceName by remember { mutableStateOf("") }
+    var qrPassword by remember { mutableStateOf("") }
+    var pendingQrConnectHost by remember { mutableStateOf("") }
 
     val pairingEndpoints = remember { mutableStateListOf<RoyallAdbEndpoint>() }
     val connectEndpoints = remember { mutableStateListOf<RoyallAdbEndpoint>() }
@@ -111,6 +116,59 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                     if (endpoint.type == RoyallAdbEndpointType.PAIRING) pairingEndpoints else connectEndpoints
                 destination.removeAll { it.id == endpoint.id }
                 destination.add(endpoint)
+
+                if (endpoint.type == RoyallAdbEndpointType.PAIRING &&
+                    qrServiceName.isNotBlank() && endpoint.serviceName == qrServiceName && !busy
+                ) {
+                    val address = endpoint.host
+                    val port = endpoint.port
+                    val secret = qrPassword
+                    qrServiceName = ""
+                    scope.launch {
+                        busy = true
+                        status = "QR device found. Pairing with " + address + "…"
+                        try {
+                            status = manager.pairWireless(address, port, secret)
+                            host = address
+                            pendingQrConnectHost = address
+                            val connectEndpoint = connectEndpoints.firstOrNull { it.host == address }
+                            if (connectEndpoint != null) {
+                                status = manager.connectToDevice(address, connectEndpoint.port)
+                                connectPort = connectEndpoint.port.toString()
+                                connected = manager.connected()
+                                pendingQrConnectHost = ""
+                            } else {
+                                status = "Paired. Waiting for the Wireless Debugging connection service…"
+                            }
+                        } catch (error: Exception) {
+                            status = error.message ?: "QR pairing failed."
+                        } finally {
+                            qrPassword = ""
+                            busy = false
+                        }
+                    }
+                }
+
+                if (endpoint.type == RoyallAdbEndpointType.CONNECT &&
+                    pendingQrConnectHost.isNotBlank() && endpoint.host == pendingQrConnectHost && !busy
+                ) {
+                    val address = endpoint.host
+                    val port = endpoint.port
+                    scope.launch {
+                        busy = true
+                        status = "Pairing complete. Connecting to " + address + "…"
+                        try {
+                            status = manager.connectToDevice(address, port)
+                            connected = manager.connected()
+                            connectPort = port.toString()
+                            pendingQrConnectHost = ""
+                        } catch (error: Exception) {
+                            status = error.message ?: "Automatic connection failed."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
 
                 if (endpoint.type == RoyallAdbEndpointType.PAIRING && pairingPort.isBlank()) {
                     host = endpoint.host
@@ -132,6 +190,25 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                 status = message
             }
         })
+    }
+
+    val qrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val payload = result.contents
+        if (payload.isNullOrBlank()) {
+            status = "QR scan cancelled."
+        } else {
+            val qr = parseAdbQrPayload(payload)
+            if (qr == null) {
+                status = "Invalid Android Wireless Debugging QR code."
+            } else {
+                qrServiceName = qr.first
+                qrPassword = qr.second
+                pairingEndpoints.clear()
+                connectEndpoints.clear()
+                status = "QR scanned. Waiting for " + qr.first + " on this Wi-Fi network…"
+                withLocalNetworkPermission { discovery.start() }
+            }
+        }
     }
 
     DisposableEffect(discovery) {
@@ -306,6 +383,21 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    OutlinedButton(
+                        onClick = {
+                            qrScanner.launch(
+                                ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setPrompt("Scan the target phone's Wireless Debugging QR code")
+                                    .setBeepEnabled(false)
+                                    .setOrientationLocked(false)
+                            )
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                        Text(" Scan Wireless Debugging QR")
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -567,4 +659,15 @@ private fun EndpointRow(
         }
         TextButton(onClick = onSelect) { Text("Use") }
     }
+}
+
+
+private fun parseAdbQrPayload(payload: String): Pair<String, String>? {
+    val value = payload.trim()
+    if (!value.startsWith("WIFI:") || !Regex("(?:^|;)T:ADB(?:;|$)").containsMatchIn(value)) return null
+    val service = Regex("(?:^|;)S:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
+    val password = Regex("(?:^|;)P:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
+    if (service.isNullOrBlank() || password.isNullOrBlank()) return null
+    if (!service.startsWith("studio-") || password.length !in 6..32) return null
+    return service to password
 }
