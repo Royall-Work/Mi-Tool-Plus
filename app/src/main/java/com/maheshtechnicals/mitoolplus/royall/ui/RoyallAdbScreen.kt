@@ -192,25 +192,6 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
         })
     }
 
-    val qrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val payload = result.contents
-        if (payload.isNullOrBlank()) {
-            status = "QR scan cancelled."
-        } else {
-            val qr = parseAdbQrPayload(payload)
-            if (qr == null) {
-                status = "Invalid Android Wireless Debugging QR code."
-            } else {
-                qrServiceName = qr.first
-                qrPassword = qr.second
-                pairingEndpoints.clear()
-                connectEndpoints.clear()
-                status = "QR scanned. Waiting for " + qr.first + " on this Wi-Fi network…"
-                withLocalNetworkPermission { discovery.start() }
-            }
-        }
-    }
-
     DisposableEffect(discovery) {
         onDispose { discovery.stop() }
     }
@@ -235,6 +216,25 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
             permissionLauncher.launch(LOCAL_NETWORK_PERMISSION)
         } else {
             action()
+        }
+    }
+
+    val qrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val payload = result.contents
+        if (payload.isNullOrBlank()) {
+            status = "QR scan cancelled."
+        } else {
+            val qr = parseAdbQrPayload(payload)
+            if (qr == null) {
+                status = "Invalid Android Wireless Debugging QR code."
+            } else {
+                qrServiceName = qr.first
+                qrPassword = qr.second
+                pairingEndpoints.clear()
+                connectEndpoints.clear()
+                status = "QR scanned. Waiting for " + qr.first + " on this Wi-Fi network…"
+                withLocalNetworkPermission { discovery.start() }
+            }
         }
     }
 
