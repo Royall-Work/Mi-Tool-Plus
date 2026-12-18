@@ -82,3 +82,8 @@ The app enables R8 for release builds. `app/royall-proguard-rules.pro` keeps the
 5. Keep connection logic in `royall/adb`; put future app-management and file operations in separate service packages using the same connection manager.
 6. Never call `UsbHub.stop()` from the Royall Activity.
 7. Real-device testing is required for Android Wireless Debugging pairing, mDNS discovery and legacy TCP listeners. Compilation alone does not establish protocol interoperability.
+
+
+## Test APK build action
+
+`.github/workflows/royall-test-apk.yml` builds the release variant on pushes to `feature/royall-adb-wifi` and can also be started manually with GitHub Actions `workflow_dispatch`. It creates a temporary JKS signing key on the runner, passes it to the existing release signing configuration, uploads all ABI APK outputs as a 14-day artifact, and deletes the temporary keystore at the end. The key is not committed and changes on every run, so these APKs are for testing only; they cannot receive in-place updates signed by a previous run's temporary key or by the production key.

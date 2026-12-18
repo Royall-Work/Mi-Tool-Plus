@@ -1,0 +1,85 @@
+name: Royall Test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/royall-adb-wifi
+
+permissions:
+  contents: read
+
+concurrency:
+  group: royall-test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-apk:
+    name: Build release APK with temporary test key
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Generate temporary test signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/royall-test-signing.jks"
+          store_pass="$(openssl rand -hex 24)"
+          key_pass="$(openssl rand -hex 24)"
+          keytool -genkeypair -v -keystore "$key" -storetype JKS \
+            -storepass "$store_pass" -keypass "$key_pass" \
+            -alias royall-test -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname 'CN=Royall Temporary Test Build, OU=Testing, O=Royall, C=IN'
+          {
+            echo "ANDROID_KEYSTORE_PATH=$key"
+            echo "ANDROID_KEYSTORE_PASSWORD=$store_pass"
+            echo 'ANDROID_ALIAS=royall-test'
+            echo "ANDROID_KEY_PASSWORD=$key_pass"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed release APKs
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Upload test-signed APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: royall-test-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/release/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary signing key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/royall-test-signing.jks"
+
+      - name: Build summary
+        if: always()
+        run: |
+          {
+            echo '## Royall test APK build'
+            echo ''
+            echo '- Signing: temporary per-run test key'
+            echo '- Artifact retention: 14 days'
+            echo '- This APK is not signed with the permanent production key.'
+            echo '- Reinstalling over an APK signed with a different key may require uninstalling the older app first.'
+          } >> "$GITHUB_STEP_SUMMARY"
