@@ -6,8 +6,14 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.size
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import java.security.SecureRandom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -105,6 +111,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
     var qrServiceName by remember { mutableStateOf("") }
     var qrPassword by remember { mutableStateOf("") }
     var pendingQrConnectHost by remember { mutableStateOf("") }
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     val pairingEndpoints = remember { mutableStateListOf<RoyallAdbEndpoint>() }
     val connectEndpoints = remember { mutableStateListOf<RoyallAdbEndpoint>() }
@@ -219,25 +226,36 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
         }
     }
 
-    val qrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val payload = result.contents
-        if (payload.isNullOrBlank()) {
-            status = "QR scan cancelled."
-        } else {
-            val qr = parseAdbQrPayload(payload)
-            if (qr == null) {
-                status = "Invalid Android Wireless Debugging QR code."
-            } else {
-                qrServiceName = qr.first
-                qrPassword = qr.second
-                pairingEndpoints.clear()
-                connectEndpoints.clear()
-                status = "QR scanned. Waiting for " + qr.first + " on this Wi-Fi network…"
-                withLocalNetworkPermission {
-                    discovery.stop()
-                    discovery.start()
+    fun generateQrPairing() {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        val random = SecureRandom()
+        fun token(length: Int) = buildString {
+            repeat(length) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
+        val service = "studio-" + token(10)
+        val password = token(10)
+        val payload = "WIFI:T:ADB;S:" + service + ";P:" + password + ";;"
+        try {
+            val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 600, 600)
+            val bitmap = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888)
+            for (y in 0 until 600) {
+                for (x in 0 until 600) {
+                    bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
                 }
             }
+            qrServiceName = service
+            qrPassword = password
+            qrBitmap = bitmap
+            pendingQrConnectHost = ""
+            pairingEndpoints.clear()
+            connectEndpoints.clear()
+            status = "QR ready. Scan it using the target phone's Wireless Debugging pairing screen."
+            withLocalNetworkPermission {
+                discovery.stop()
+                discovery.start()
+            }
+        } catch (error: Exception) {
+            status = error.message ?: "Could not generate the pairing QR code."
         }
     }
 
@@ -387,19 +405,37 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedButton(
-                        onClick = {
-                            qrScanner.launch(
-                                ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                    .setPrompt("Scan the target phone's Wireless Debugging QR code")
-                                    .setBeepEnabled(false)
-                                    .setOrientationLocked(false)
-                            )
-                        },
+                        onClick = ::generateQrPairing,
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = null)
-                        Text(" Scan Wireless Debugging QR")
+                        Text(" Generate QR for target phone")
+                    }
+                    qrBitmap?.let { bitmap ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = androidx.compose.ui.graphics.Color.White,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.padding(8.dp)
+                            ) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "Android Wireless Debugging pairing QR code",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.padding(10.dp).size(220.dp)
+                                )
+                            }
+                            Text(
+                                "On the target phone: Wireless debugging → Pair device with QR code, then scan this code.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -664,13 +700,3 @@ private fun EndpointRow(
     }
 }
 
-
-private fun parseAdbQrPayload(payload: String): Pair<String, String>? {
-    val value = payload.trim()
-    if (!value.startsWith("WIFI:") || !Regex("(?:^|;)T:ADB(?:;|$)").containsMatchIn(value)) return null
-    val service = Regex("(?:^|;)S:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
-    val password = Regex("(?:^|;)P:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
-    if (service.isNullOrBlank() || password.isNullOrBlank()) return null
-    if (!service.startsWith("studio-") || password.length !in 6..32) return null
-    return service to password
-}
