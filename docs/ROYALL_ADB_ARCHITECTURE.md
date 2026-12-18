@@ -63,6 +63,10 @@ royall/
 
 Later feature groups should be isolated below the same root, for example `royall/apps/`, `royall/files/`, `royall/logcat/`, `royall/processes/`, `royall/fastboot/`, `royall/history/` and `royall/common/`.
 
+## Release shrinking rules
+
+The app enables R8 for release builds. `app/royall-proguard-rules.pro` keeps the two Conscrypt entry points that libadb resolves reflectively for TLS 1.3 provider setup and TLS exporter access. Keep future Royall-only shrinker rules in this separate file rather than editing the original ProGuard rules.
+
 ## Third-party implementation and licensing notes
 
 - `libadb-android` is used as a dependency for ADB network transport, authentication, TLS pairing and stream handling. Its upstream README states that the library has not undergone a security audit; treat the integration as experimental until independently reviewed and tested. Its upstream repository is https://github.com/MuntashirAkon/libadb-android and its README documents the JitPack coordinate `com.github.MuntashirAkon:libadb-android:3.1.1`. Its source carries GPL-3.0-or-later OR Apache-2.0 licensing notices, with some separately marked BSD-3-Clause components. Review the published artifact and all transitive notices before redistributing a release.
