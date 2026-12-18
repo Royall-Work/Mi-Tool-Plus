@@ -245,7 +245,7 @@ fun DashboardScreen(
 
         ToolFeatureCard(
             title = "Royall ADB & Fastboot Tools",
-            subtitle = "Wireless debugging, TCP/IP ADB and device diagnostics",
+            subtitle = "ADB over Wi-Fi / TCP-IP now · Fastboot bundle next",
             badge = "Network ADB",
             icon = Icons.Rounded.SettingsEthernet,
             accentColor = MiCyan,

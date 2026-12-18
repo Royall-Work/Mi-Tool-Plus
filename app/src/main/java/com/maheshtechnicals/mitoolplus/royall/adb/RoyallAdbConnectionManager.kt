@@ -29,7 +29,7 @@ import javax.security.auth.x500.X500Principal
  */
 class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbConnectionManager() {
 
-    private val identity = RoyallAdbIdentity.load(context.applicationContext)
+    private val identity = RoyallAdbIdentity.load()
 
     init {
         setApi(Build.VERSION.SDK_INT)
@@ -105,9 +105,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         super.connect(host, port)
 
     private fun disconnectQuietly() {
-        if (isConnected()) {
-            runCatching { disconnect() }
-        }
+        runCatching { disconnect() }
     }
 
     private fun validateHost(raw: String): String {
@@ -137,7 +135,7 @@ private data class RoyallAdbIdentity(
         private const val KEY_ALIAS = "royall_adb_host_rsa_v1"
         private const val KEYSTORE = "AndroidKeyStore"
 
-        fun load(context: Context): RoyallAdbIdentity {
+        fun load(): RoyallAdbIdentity {
             val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
             val existingKey = store.getKey(KEY_ALIAS, null) as? PrivateKey
             val existingCertificate = store.getCertificate(KEY_ALIAS)
@@ -169,6 +167,7 @@ private data class RoyallAdbIdentity(
 
             generator.initialize(spec)
             generator.generateKeyPair()
+            store.load(null)
 
             val key = store.getKey(KEY_ALIAS, null) as? PrivateKey
                 ?: throw IllegalStateException("Could not load the Royall ADB private key.")

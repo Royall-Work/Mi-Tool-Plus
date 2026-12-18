@@ -93,7 +93,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
     var host by rememberSaveable { mutableStateOf("") }
     var pairingPort by rememberSaveable { mutableStateOf("") }
     var connectPort by rememberSaveable { mutableStateOf("") }
-    var pairingCode by rememberSaveable { mutableStateOf("") }
+    var pairingCode by remember { mutableStateOf("") }
     var legacyPort by rememberSaveable { mutableStateOf("5555") }
     var status by rememberSaveable { mutableStateOf("Ready. Connect a device over the same Wi-Fi network.") }
     var output by rememberSaveable { mutableStateOf("No diagnostic command has been run yet.") }
@@ -199,9 +199,15 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
             status = "Enter the six-digit code shown by the target phone."
             return
         }
+        val address = host.trim()
+        val code = pairingCode
         withLocalNetworkPermission {
-            runOperation("Pairing with " + host + "…") {
-                manager.pairWireless(host, port, pairingCode).also { pairingCode = "" }
+            runOperation("Pairing with " + address + "…") {
+                try {
+                    manager.pairWireless(address, port, code)
+                } finally {
+                    pairingCode = ""
+                }
             }
         }
     }
@@ -421,7 +427,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                         Text("  Legacy ADB over TCP/IP", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "Connects to an already-enabled ADB TCP listener (commonly port 5555). This does not turn TCP/IP mode on automatically.",
+                        "Connects to an already-enabled ADB TCP listener (commonly port 5555). This does not turn TCP/IP mode on automatically. Legacy TCP can be unencrypted; use only on a trusted LAN.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -65,7 +65,7 @@ Later feature groups should be isolated below the same root, for example `royall
 
 ## Third-party implementation and licensing notes
 
-- `libadb-android` is used as a dependency for ADB network transport, authentication, TLS pairing and stream handling. Its upstream repository is https://github.com/MuntashirAkon/libadb-android and its README documents the JitPack coordinate `com.github.MuntashirAkon:libadb-android:3.1.1`. Its source carries GPL-3.0-or-later OR Apache-2.0 licensing notices, with some separately marked BSD-3-Clause components. Review the published artifact and all transitive notices before redistributing a release.
+- `libadb-android` is used as a dependency for ADB network transport, authentication, TLS pairing and stream handling. Its upstream README states that the library has not undergone a security audit; treat the integration as experimental until independently reviewed and tested. Its upstream repository is https://github.com/MuntashirAkon/libadb-android and its README documents the JitPack coordinate `com.github.MuntashirAkon:libadb-android:3.1.1`. Its source carries GPL-3.0-or-later OR Apache-2.0 licensing notices, with some separately marked BSD-3-Clause components. Review the published artifact and all transitive notices before redistributing a release.
 - `Conscrypt` is included for TLS 1.3 compatibility on older Android platform versions, as recommended by the ADB library documentation.
 - aShellYou (https://github.com/DP-Hridayan/aShellYou) was consulted as an architectural reference for Wireless Debugging own-device discovery and pairing flow. Its GPL-3.0 application code is not copied into this project.
 
