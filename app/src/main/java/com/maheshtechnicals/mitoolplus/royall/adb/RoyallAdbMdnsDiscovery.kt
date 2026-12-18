@@ -136,7 +136,8 @@ class RoyallAdbMdnsDiscovery(
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         discoveryListeners.toList().forEach(::stopDiscovery)
-        if (multicastLock?.isHeld == true) runCatching { multicastLock.release() }
+        val lock = multicastLock
+        if (lock?.isHeld == true) runCatching { lock.release() }
     }
 
     private fun isLocalAddress(host: String): Boolean {
