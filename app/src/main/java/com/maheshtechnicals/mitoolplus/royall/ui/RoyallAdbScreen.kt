@@ -233,7 +233,10 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                 pairingEndpoints.clear()
                 connectEndpoints.clear()
                 status = "QR scanned. Waiting for " + qr.first + " on this Wi-Fi network…"
-                withLocalNetworkPermission { discovery.start() }
+                withLocalNetworkPermission {
+                    discovery.stop()
+                    discovery.start()
+                }
             }
         }
     }
