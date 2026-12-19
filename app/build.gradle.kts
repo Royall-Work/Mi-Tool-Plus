@@ -15,7 +15,7 @@ val releaseKeyAlias = providers.gradleProperty("KeyAlias").orNull
 val releaseKeyPassword = providers.gradleProperty("KeyPassword").orNull
     ?: System.getenv("ANDROID_KEY_PASSWORD")
 val releaseSigningReady = !releaseStorePath.isNullOrBlank() &&
-    File(releaseStorePath).exists() &&
+    File(releaseStorePath!!).exists() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
