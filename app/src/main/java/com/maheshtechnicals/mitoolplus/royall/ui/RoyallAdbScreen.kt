@@ -755,6 +755,8 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             onBusyChange = { busy = it },
                             onStatus = { status = it },
                             onCancel = ::cancelAdbOperation,
+                            push = { input, remotePath -> commandEngine.pushFile(input, remotePath) },
+                            pull = { remotePath, output -> commandEngine.pullFile(remotePath, output) },
                             operationScope = scope
                         )
                         }
