@@ -827,7 +827,6 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
         }
     }
 
-    }
 }
 
 @Composable
