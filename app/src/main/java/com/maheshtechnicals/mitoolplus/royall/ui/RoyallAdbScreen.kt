@@ -170,6 +170,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var networkConnected by remember { mutableStateOf(manager.connected()) }
     val usbAdbAuthorized = usbAdb?.isConnected == true && usbAdb?.isAuthorized == true
+    val adbTransportConflict = usbAdbAuthorized && networkConnected
     val adbDeviceConnected = usbAdbAuthorized || networkConnected
 
     LaunchedEffect(usbAdb?.isConnected, usbAdb?.isAuthorized) {
@@ -555,8 +556,9 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                         }
                     },
                     actions = {
+                        val connectionConflict = mainTab == RoyallMainTab.ADB && adbTransportConflict
                         val connectionActive = if (mainTab == RoyallMainTab.ADB) {
-                            adbDeviceConnected
+                            adbDeviceConnected && !adbTransportConflict
                         } else {
                             fastbootDevice?.isConnected == true
                         }
@@ -565,7 +567,11 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                                 .padding(end = 12.dp)
                                 .clickable { showConnectionDetailsSheet = true },
                             shape = RoundedCornerShape(50),
-                            color = if (connectionActive) Color(0xFFE8F5E9) else Color(0xFFFCE8E6)
+                            color = when {
+                                connectionConflict -> Color(0xFFFFF4D6)
+                                connectionActive -> Color(0xFFE8F5E9)
+                                else -> Color(0xFFFCE8E6)
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -575,11 +581,23 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                                 Surface(
                                     modifier = Modifier.size(7.dp),
                                     shape = CircleShape,
-                                    color = if (connectionActive) Color(0xFF16A34A) else Color(0xFFDC2626)
+                                    color = when {
+                                        connectionConflict -> Color(0xFFD97706)
+                                        connectionActive -> Color(0xFF16A34A)
+                                        else -> Color(0xFFDC2626)
+                                    }
                                 ) {}
                                 Text(
-                                    if (connectionActive) "Connected" else "Not connected",
-                                    color = if (connectionActive) Color(0xFF166534) else Color(0xFFB91C1C),
+                                    when {
+                                        connectionConflict -> "Multiple devices"
+                                        connectionActive -> "Connected"
+                                        else -> "Not connected"
+                                    },
+                                    color = when {
+                                        connectionConflict -> Color(0xFF92400E)
+                                        connectionActive -> Color(0xFF166534)
+                                        else -> Color(0xFFB91C1C)
+                                    },
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -661,8 +679,10 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                 when (adbTab) {
                     0 -> {
                         ConnectionStatusBar(
-                            connected = adbDeviceConnected,
+                            connected = adbDeviceConnected && !adbTransportConflict,
+                            conflict = adbTransportConflict,
                             transport = when {
+                                adbTransportConflict -> "USB OTG + ${manager.connectionLabel()}"
                                 usbAdbAuthorized -> "USB OTG"
                                 networkConnected -> manager.connectionLabel()
                                 else -> ""
@@ -683,6 +703,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                                 else -> ""
                             },
                             endpoint = when {
+                                adbTransportConflict -> manager.connectionEndpoint()
                                 networkConnected -> manager.connectionEndpoint()
                                 usbAdbAuthorized -> usbAdb?.bannerProps?.get("ro.serialno").orEmpty()
                                 else -> ""
@@ -1409,6 +1430,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
 @Composable
 private fun ConnectionStatusBar(
     connected: Boolean,
+    conflict: Boolean,
     transport: String,
     device: String,
     codename: String,
@@ -1421,10 +1443,18 @@ private fun ConnectionStatusBar(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = if (connected) Color(0xFFEAF7EE) else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = when {
+            conflict -> Color(0xFFFFF4D6)
+            connected -> Color(0xFFEAF7EE)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
         border = BorderStroke(
             1.dp,
-            if (connected) Color(0xFFB7E4C7) else MaterialTheme.colorScheme.outlineVariant
+            when {
+                conflict -> Color(0xFFF4D28D)
+                connected -> Color(0xFFB7E4C7)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         )
     ) {
         Row(
@@ -1437,22 +1467,36 @@ private fun ConnectionStatusBar(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (connected) {
+                    if (connected || conflict) {
                         Icon(
                             Icons.Rounded.CheckCircle,
-                            contentDescription = "Connected",
-                            tint = green,
+                            contentDescription = if (conflict) "Multiple devices" else "Connected",
+                            tint = if (conflict) Color(0xFFD97706) else green,
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        if (connected) "Connected" else "Not connected",
+                        when {
+                            conflict -> "Multiple devices detected"
+                            connected -> "Connected"
+                            else -> "Not connected"
+                        },
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (connected) green else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when {
+                            conflict -> Color(0xFF92400E)
+                            connected -> green
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
-                if (connected) {
+                if (conflict) {
+                    Text(
+                        "USB and Wireless ADB are both active. Commands are paused to prevent targeting the wrong device. Disconnect one transport.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF92400E)
+                    )
+                } else if (connected) {
                     if (device.isNotBlank()) {
                         Text(
                             device,
@@ -1489,7 +1533,7 @@ private fun ConnectionStatusBar(
                     )
                 }
             }
-            if (connected && canDisconnect) {
+            if ((connected || conflict) && canDisconnect) {
                 Button(
                     onClick = onDisconnect,
                     modifier = Modifier.height(40.dp),
@@ -1502,7 +1546,7 @@ private fun ConnectionStatusBar(
                 ) {
                     Text("Disconnect", style = MaterialTheme.typography.labelMedium)
                 }
-            } else if (!connected) {
+            } else if (!connected && !conflict) {
                 Button(
                     onClick = onConnect,
                     modifier = Modifier.height(40.dp),
