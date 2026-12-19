@@ -150,12 +150,26 @@ internal fun RoyallAppManagerScreen(
             onBusyChange(true)
             try {
                 val output = execute(command)
-                onStatus(output.ifBlank { success })
-                if (command.startsWith("pm uninstall") && output.contains("Success", true)) {
-                    val removedPackage = command.substringAfterLast(' ').trim()
-                    apps = apps.filterNot { it.packageName == removedPackage }
-                    selected = null
+                val targetPackage = when {
+                    command.startsWith("pm disable-user --user 0 ") ->
+                        command.removePrefix("pm disable-user --user 0 ").substringBefore(' ').trim()
+                    command.startsWith("pm enable ") ->
+                        command.removePrefix("pm enable ").substringBefore(' ').trim()
+                    else -> ""
                 }
+                when {
+                    output.contains("__ROYALL_DISABLED__") && targetPackage.isNotBlank() ->
+                        apps = apps.map { if (it.packageName == targetPackage) it.copy(isDisabled = true) else it }
+                    output.contains("__ROYALL_ENABLED__") && targetPackage.isNotBlank() ->
+                        apps = apps.map { if (it.packageName == targetPackage) it.copy(isDisabled = false) else it }
+                    command.startsWith("pm uninstall") && output.contains("Success", true) -> {
+                        val removedPackage = command.substringAfterLast(' ').trim()
+                        apps = apps.filterNot { it.packageName == removedPackage }
+                        selected = null
+                    }
+                }
+                val cleanOutput = output.replace("__ROYALL_DISABLED__", "").replace("__ROYALL_ENABLED__", "").trim()
+                onStatus(cleanOutput.ifBlank { success })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
