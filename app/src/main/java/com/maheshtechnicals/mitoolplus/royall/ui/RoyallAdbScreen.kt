@@ -617,7 +617,20 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             busy = busy,
                             execute = { command -> executeAdbCommand(command).second },
                             onBusyChange = { busy = it },
-                            onStatus = { status = it }
+                            onStatus = { status = it },
+                            canTransfer = usbAdb?.isConnected != true && manager.connected(),
+                            pull = { remotePath, output ->
+                                if (usbAdb?.isConnected == true || !manager.connected()) {
+                                    throw IOException("File transfer currently uses the active wireless ADB transport.")
+                                }
+                                manager.pullFile(remotePath, output)
+                            },
+                            push = { input, remotePath ->
+                                if (usbAdb?.isConnected == true || !manager.connected()) {
+                                    throw IOException("File transfer currently uses the active wireless ADB transport.")
+                                }
+                                manager.pushFile(input, remotePath)
+                            }
                         )
                     }
 
