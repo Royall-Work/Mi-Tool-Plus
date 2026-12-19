@@ -31,14 +31,14 @@ object RoyallAdbUsbBridge {
         UsbHub.usbManager.scanForConnectedDevices(userTriggered = true)
     }
 
-    suspend fun executeShell(command: String): String {
+    suspend fun executeShell(command: String, timeoutMs: Long = 8000L): String {
         val device = UsbHub.adbDeviceFlow.value
             ?: throw IOException("No ADB device is connected over USB OTG.")
         if (!device.isConnected) throw IOException("The USB ADB device has disconnected.")
 
         val result = UsbHub.runExclusive("Royall ADB over USB") {
             if (!device.isConnected) throw IOException("The USB ADB device has disconnected.")
-            device.executeCommand(command)
+            device.executeCommand(command, timeoutMs)
         }.getOrElse { throw IOException(it.message ?: "USB ADB command failed.", it) }
 
         if (!result.first) throw IOException(result.second.ifBlank { "USB ADB command failed." })
