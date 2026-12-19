@@ -122,14 +122,14 @@ internal fun RoyallAppManagerScreen(
                 )
                 val dataDir = Regex("dataDir=([^\\r\\n]+)").find(raw)?.groupValues?.get(1)?.trim()
                 val dataSize = dataDir?.let { directory ->
-                    val quoted = "'" + directory.replace("'", "'\\\\''") + "'"
+                    val quoted = "'" + directory.replace("'", "'\\''") + "'"
                     runCatching { execute("du -sk $quoted 2>/dev/null") }.getOrNull()
-                        ?.let { Regex("^\\\\s*(\\\\d+)").find(it)?.groupValues?.get(1) }
+                        ?.let { Regex("^\\s*(\\d+)").find(it)?.groupValues?.get(1) }
                         ?.let { "$it KB" }
                 } ?: "Restricted by Android"
-                details = fields.joinToString("\\n") { (label, regex) ->
+                details = fields.joinToString("\n") { (label, regex) ->
                     "$label: ${regex.find(raw)?.groupValues?.getOrNull(1) ?: "Unavailable"}"
-                } + "\\nData size: $dataSize"
+                } + "\nData size: $dataSize"
             } catch (error: Exception) {
                 details = error.message ?: "Could not read package details."
             } finally {
