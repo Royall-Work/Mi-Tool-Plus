@@ -816,7 +816,6 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             }
                         }
                     }
-                }
                     else -> {
                         RoyallAdbDiagnosticsScreen(
                             engine = commandEngine,
