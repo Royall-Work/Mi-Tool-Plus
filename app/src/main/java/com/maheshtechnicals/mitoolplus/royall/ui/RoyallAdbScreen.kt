@@ -545,7 +545,10 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(insets)
-                .verticalScroll(rememberScrollState())
+                .then(
+                    if (mainTab == RoyallMainTab.ADB && adbTab in 1..2) Modifier
+                    else Modifier.verticalScroll(rememberScrollState())
+                )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
