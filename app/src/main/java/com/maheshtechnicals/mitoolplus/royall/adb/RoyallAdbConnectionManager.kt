@@ -7,7 +7,6 @@ import android.security.keystore.KeyProperties
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
-import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -167,9 +166,11 @@ private data class RoyallAdbIdentity(val privateKey: PrivateKey, val certificate
                 Date(now - 60_000L), Date(now + 10L * 365 * 24 * 60 * 60 * 1000),
                 subject, pair.public
             )
-            val provider = BouncyCastleProvider()
-            val signer = JcaContentSignerBuilder("SHA256withRSA").setProvider(provider).build(pair.private)
-            val cert = JcaX509CertificateConverter().setProvider(provider).getCertificate(builder.build(signer))
+            // Use Android's platform JCA provider for RSA signing. The BC provider
+            // bundled for ASN.1/X.509 helpers does not expose SHA256withRSA on all
+            // Android builds, which previously crashed activity initialization.
+            val signer = JcaContentSignerBuilder("SHA256withRSA").build(pair.private)
+            val cert = JcaX509CertificateConverter().getCertificate(builder.build(signer))
             return RoyallAdbIdentity(pair.private, cert).also { encryptIdentity(file, it, wrappingKey) }
         }
 
