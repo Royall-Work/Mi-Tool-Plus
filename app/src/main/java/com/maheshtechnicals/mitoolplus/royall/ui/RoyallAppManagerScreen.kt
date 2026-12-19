@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-private data class RoyallAppVisual(val label: String, val icon: Bitmap?)
+private data class RoyallAppVisual(val label: String, val icon: Bitmap?, val versionName: String?)
 
 private data class RoyallRemoteApp(
     val packageName: String,
@@ -55,7 +56,7 @@ internal fun RoyallAppManagerScreen(
     onBusyChange: (Boolean) -> Unit,
     onStatus: (String) -> Unit,
     onCancel: () -> Unit,
-    loadVisual: suspend (String) -> Pair<String, Bitmap?>?
+    loadVisual: suspend (String) -> Triple<String, Bitmap?, String?>?
 ) {
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<RoyallRemoteApp>>(emptyList()) }
@@ -205,7 +206,7 @@ internal fun RoyallAppManagerScreen(
                                 }
                                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                     Text(visual?.label ?: app.packageName, style = MaterialTheme.typography.bodyMedium)
-                                    Text("${app.packageName} · ${if (app.isSystem) "System" else "User"} · vCode ${app.versionCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${app.packageName} · ${if (app.isSystem) "System" else "User"} · ${visual?.versionName?.takeIf { it.isNotBlank() } ?: "code ${app.versionCode}"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(onClick = { inspect(app) }, enabled = !busy) { Text("Details") }
                             }
