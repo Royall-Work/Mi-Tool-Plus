@@ -6,6 +6,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,9 +25,11 @@ data class RoyallAdbDiagnosticCheck(val title: String, val passed: Boolean, val 
 
 /** Single command and transfer gateway for every Royall ADB feature. */
 class RoyallAdbCommandEngine(context: Context) {
-    private val wireless = RoyallAdbConnectionManager.getInstance(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val wireless = RoyallAdbConnectionManager.getInstance(appContext)
+    private val preferences = appContext.getSharedPreferences("royall_adb_history", Context.MODE_PRIVATE)
     private val operationMutex = Mutex()
-    private val mutableEvents = MutableStateFlow<List<RoyallAdbEvent>>(emptyList())
+    private val mutableEvents = MutableStateFlow(loadEvents())
     val events: StateFlow<List<RoyallAdbEvent>> = mutableEvents.asStateFlow()
 
     fun currentTransport(): RoyallAdbTransport {
@@ -117,11 +121,37 @@ class RoyallAdbCommandEngine(context: Context) {
 
     fun recordEvent(title: String, successful: Boolean, detail: String = "") {
         val now = System.currentTimeMillis()
-        mutableEvents.value = (mutableEvents.value + RoyallAdbEvent(
+        val updated = (mutableEvents.value + RoyallAdbEvent(
             id = now * 1000L + (mutableEvents.value.size % 1000),
             title = title, successful = successful, detail = detail.take(240), timestampMs = now
         )).takeLast(40)
+        mutableEvents.value = updated
+        val serialized = JSONArray().apply {
+            updated.forEach { event ->
+                put(JSONObject()
+                    .put("id", event.id)
+                    .put("title", event.title)
+                    .put("successful", event.successful)
+                    .put("detail", event.detail)
+                    .put("timestampMs", event.timestampMs))
+            }
+        }
+        preferences.edit().putString("events", serialized.toString()).apply()
     }
+
+    private fun loadEvents(): List<RoyallAdbEvent> = runCatching {
+        val stored = JSONArray(preferences.getString("events", "[]") ?: "[]")
+        (0 until stored.length()).mapNotNull { index ->
+            val event = stored.optJSONObject(index) ?: return@mapNotNull null
+            RoyallAdbEvent(
+                id = event.optLong("id"),
+                title = event.optString("title"),
+                successful = event.optBoolean("successful"),
+                detail = event.optString("detail"),
+                timestampMs = event.optLong("timestampMs")
+            ).takeIf { it.title.isNotBlank() && it.timestampMs > 0L }
+        }.takeLast(40)
+    }.getOrDefault(emptyList())
 
     suspend fun runDiagnostics(): List<RoyallAdbDiagnosticCheck> {
         val transport = currentTransport()
