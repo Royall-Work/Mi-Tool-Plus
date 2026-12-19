@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeveloperMode
@@ -1469,7 +1470,7 @@ private fun ConnectionStatusBar(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (connected || conflict) {
                         Icon(
-                            Icons.Rounded.CheckCircle,
+                            if (conflict) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
                             contentDescription = if (conflict) "Multiple devices" else "Connected",
                             tint = if (conflict) Color(0xFFD97706) else green,
                             modifier = Modifier.size(19.dp)
