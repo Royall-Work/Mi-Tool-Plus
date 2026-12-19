@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
+import androidx.core.graphics.drawable.toBitmap
+import java.io.File
+import java.io.FileOutputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -625,7 +628,39 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             execute = { command -> executeAdbCommand(command).second },
                             onBusyChange = { busy = it },
                             onStatus = { status = it },
-                            onCancel = ::cancelAdbOperation
+                            onCancel = ::cancelAdbOperation,
+                            loadVisual = { packageName ->
+                                if (usbAdb?.isConnected == true || !manager.connected()) {
+                                    null
+                                } else {
+                                    val remoteApk = executeAdbCommand("pm path $packageName").second
+                                        .lineSequence()
+                                        .firstOrNull { it.startsWith("package:") }
+                                        ?.removePrefix("package:")
+                                        ?.trim()
+                                    if (remoteApk.isNullOrBlank()) {
+                                        null
+                                    } else {
+                                        val localApk = File(context.cacheDir, "royall_${packageName.replace('.', '_')}.apk")
+                                        try {
+                                            FileOutputStream(localApk).use { manager.pullFile(remoteApk, it) }
+                                            val archive = context.packageManager.getPackageArchiveInfo(
+                                                localApk.absolutePath,
+                                                PackageManager.GET_META_DATA
+                                            )
+                                            val appInfo = archive?.applicationInfo
+                                            if (appInfo == null) null else {
+                                                appInfo.sourceDir = localApk.absolutePath
+                                                appInfo.publicSourceDir = localApk.absolutePath
+                                                appInfo.loadLabel(context.packageManager).toString() to
+                                                    appInfo.loadIcon(context.packageManager).toBitmap(96, 96)
+                                            }
+                                        } finally {
+                                            localApk.delete()
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
 
