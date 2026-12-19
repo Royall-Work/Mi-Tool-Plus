@@ -832,14 +832,18 @@ class AdbUsbDevice(
             var received = 0L
             var pendingSyncBytes = ByteArray(0)
             val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(5_000L)
+            val openDeadline = minOf(deadline, System.currentTimeMillis() + 5_000L)
             try {
                 val service = "sync:\u0000".toByteArray(Charsets.UTF_8)
                 if (!sendPacket(AdbMessage.create(AdbConstants.A_OPEN, localId, 0, service), 5000)) {
                     throw IOException("Failed to open USB ADB sync service.")
                 }
-                while (System.currentTimeMillis() < deadline && !closed) {
+                while (System.currentTimeMillis() < openDeadline && !closed) {
                     when (val outcome = readPacketOutcome(1500)) {
-                        is ReadOutcome.Timeout -> continue
+                        is ReadOutcome.Timeout -> {
+                            if (isCancelled()) break
+                            continue
+                        }
                         is ReadOutcome.IoError -> throw IOException("USB ADB connection was lost while opening sync.")
                         is ReadOutcome.Packet -> {
                             val pkt = outcome.message
@@ -970,8 +974,12 @@ class AdbUsbDevice(
             var remoteClosed = false
             var sent = 0L
             val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(5_000L)
-            fun waitForAck(respectCancellation: Boolean = true): Boolean {
-                while (System.currentTimeMillis() < deadline && !closed && (!respectCancellation || !isCancelled())) {
+            val openDeadline = minOf(deadline, System.currentTimeMillis() + 5_000L)
+            fun waitForAck(
+                respectCancellation: Boolean = true,
+                acknowledgementDeadline: Long = deadline
+            ): Boolean {
+                while (System.currentTimeMillis() < acknowledgementDeadline && !closed && (!respectCancellation || !isCancelled())) {
                     when (val outcome = readPacketOutcome(1500)) {
                         is ReadOutcome.Timeout -> continue
                         is ReadOutcome.IoError -> return false
@@ -998,7 +1006,9 @@ class AdbUsbDevice(
                 if (!sendPacket(AdbMessage.create(AdbConstants.A_OPEN, localId, 0, service), 5000)) {
                     throw IOException("Failed to open USB ADB sync service.")
                 }
-                if (!waitForAck(respectCancellation = false)) throw IOException(if (isCancelled()) "File upload cancelled." else "Target did not open ADB sync.")
+                if (!waitForAck(respectCancellation = false, acknowledgementDeadline = openDeadline)) {
+                    throw IOException(if (isCancelled()) "File upload cancelled." else "Target did not open ADB sync.")
+                }
                 streamOpened = true
                 if (isCancelled()) throw IOException("File upload cancelled.")
 
