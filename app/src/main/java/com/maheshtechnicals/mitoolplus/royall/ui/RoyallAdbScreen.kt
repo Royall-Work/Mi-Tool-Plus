@@ -260,6 +260,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
 
     fun cancelAdbOperation() {
         manager.cancelCurrentCommand()
+        RoyallAdbUsbBridge.cancelCurrentCommand()
         activeOperation?.cancel()
         activeOperation = null
         busy = false
