@@ -120,9 +120,16 @@ internal fun RoyallAppManagerScreen(
                     "firstInstallTime" to Regex("firstInstallTime=([^\\r\\n]+)"),
                     "lastUpdateTime" to Regex("lastUpdateTime=([^\\r\\n]+)")
                 )
+                val dataDir = Regex("dataDir=([^\\r\\n]+)").find(raw)?.groupValues?.get(1)?.trim()
+                val dataSize = dataDir?.let { directory ->
+                    val quoted = "'" + directory.replace("'", "'\\\\''") + "'"
+                    runCatching { execute("du -sk $quoted 2>/dev/null") }.getOrNull()
+                        ?.let { Regex("^\\\\s*(\\\\d+)").find(it)?.groupValues?.get(1) }
+                        ?.let { "$it KB" }
+                } ?: "Restricted by Android"
                 details = fields.joinToString("\\n") { (label, regex) ->
                     "$label: ${regex.find(raw)?.groupValues?.getOrNull(1) ?: "Unavailable"}"
-                } + "\\nData size: Android shell access may restrict private app data."
+                } + "\\nData size: $dataSize"
             } catch (error: Exception) {
                 details = error.message ?: "Could not read package details."
             } finally {
@@ -173,7 +180,7 @@ internal fun RoyallAppManagerScreen(
                     Card(onClick = { inspect(app) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Android, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(if (app.isSystem) Icons.Rounded.Android else Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                     Text(app.packageName, style = MaterialTheme.typography.bodyMedium)
                                     Text("${if (app.isSystem) "System" else "User"} app · versionCode ${app.versionCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
