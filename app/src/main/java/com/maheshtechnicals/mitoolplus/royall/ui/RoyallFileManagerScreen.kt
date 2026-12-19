@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private data class RoyallRemoteFile(
@@ -104,10 +106,13 @@ internal fun RoyallFileManagerScreen(
     var clipboardPath by remember { mutableStateOf<String?>(null) }
     var moveClipboard by remember { mutableStateOf(false) }
     var pendingDownload by remember { mutableStateOf<RoyallRemoteFile?>(null) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+
+    fun cancelCurrent() { onCancel(); activeJob?.cancel(); activeJob = null }
 
     val uploadLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            scope.launch {
+            activeJob = scope.launch {
                 onBusyChange(true)
                 try {
                     val displayName = queryDisplayName(context, uri)
@@ -227,7 +232,7 @@ internal fun RoyallFileManagerScreen(
                     Text("  Target File Manager", style = MaterialTheme.typography.titleMedium)
                     if (busy) {
                         CircularProgressIndicator(Modifier.padding(start = 10.dp))
-                        TextButton(onClick = onCancel) { Text("Cancel") }
+                        TextButton(onClick = ::cancelCurrent) { Text("Cancel") }
                     }
                 }
                 Text("Browse accessible target paths. Supports folder creation, rename, copy, move, delete and text-file preview. Android permission boundaries still apply.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
