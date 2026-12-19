@@ -38,6 +38,34 @@ object RoyallAdbUsbBridge {
         UsbHub.usbManager.scanForConnectedDevices(userTriggered = true)
     }
 
+    suspend fun pullFile(remotePath: String, sink: java.io.OutputStream): Long {
+        commandCancelled.set(false)
+        val device = deviceFlow.value
+            ?: throw IOException("No ADB device is connected over USB OTG.")
+        if (!device.isConnected) throw IOException("The USB ADB device has disconnected.")
+        try {
+            return UsbHub.runExclusive("Royall ADB USB file download") {
+                device.pullFile(remotePath, sink, isCancelled = { commandCancelled.get() })
+            }.getOrElse { throw IOException(it.message ?: "USB ADB file download failed.", it) }
+        } finally {
+            commandCancelled.set(false)
+        }
+    }
+
+    suspend fun pushFile(source: java.io.InputStream, remotePath: String): Long {
+        commandCancelled.set(false)
+        val device = deviceFlow.value
+            ?: throw IOException("No ADB device is connected over USB OTG.")
+        if (!device.isConnected) throw IOException("The USB ADB device has disconnected.")
+        try {
+            return UsbHub.runExclusive("Royall ADB USB file upload") {
+                device.pushFile(source, remotePath, isCancelled = { commandCancelled.get() })
+            }.getOrElse { throw IOException(it.message ?: "USB ADB file upload failed.", it) }
+        } finally {
+            commandCancelled.set(false)
+        }
+    }
+
     suspend fun executeShell(command: String, timeoutMs: Long = 120000L): String {
         commandCancelled.set(false)
         val device = UsbHub.adbDeviceFlow.value
