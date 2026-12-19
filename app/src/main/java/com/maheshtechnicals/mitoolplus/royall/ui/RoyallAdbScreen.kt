@@ -827,7 +827,8 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
         }
     }
 
-
+    }
+}
 
 @Composable
 private fun EndpointRow(
