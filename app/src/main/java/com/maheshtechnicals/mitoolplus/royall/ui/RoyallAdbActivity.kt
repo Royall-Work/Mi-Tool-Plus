@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.maheshtechnicals.mitoolplus.ui.theme.MiToolTheme
 import com.maheshtechnicals.mitoolplus.viewmodel.MiToolViewModel
+import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbUsbBridge
 
 class RoyallAdbActivity : ComponentActivity() {
 
@@ -17,6 +18,8 @@ class RoyallAdbActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        com.maheshtechnicals.mitoolplus.usb.UsbHub.attachActivity(this)
+        RoyallAdbUsbBridge.start(this)
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
@@ -25,4 +28,10 @@ class RoyallAdbActivity : ComponentActivity() {
             }
         }
     }
+    override fun onResume() {
+        super.onResume()
+        com.maheshtechnicals.mitoolplus.usb.UsbHub.attachActivity(this)
+        RoyallAdbUsbBridge.start(this)
+    }
+
 }
