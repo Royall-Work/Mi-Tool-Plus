@@ -859,3 +859,234 @@ private fun EndpointRow(
     }
 }
 
+
+
+@Composable
+private fun UsbAdbCard(
+    deviceName: String,
+    connected: Boolean,
+    authorized: Boolean,
+    awaitingAuth: Boolean,
+    modeLabel: String,
+    onScan: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text("  ADB over USB OTG", style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                when {
+                    connected && authorized -> "Connected: \${deviceName.ifBlank { "Android device" }} · $modeLabel"
+                    awaitingAuth -> "USB device detected. Approve the USB debugging prompt on the target phone."
+                    connected -> "USB device detected. Waiting for ADB authorization."
+                    else -> "Connect the target phone by USB OTG and enable USB debugging."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(onClick = onScan) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null)
+                Text(" Scan USB devices")
+            }
+        }
+    }
+}
+
+@Composable
+private fun WirelessConnectionCard(
+    host: String,
+    pairingPort: String,
+    connectPort: String,
+    pairingCode: String,
+    legacyPort: String,
+    qrPayload: String,
+    qrBitmap: Bitmap?,
+    busy: Boolean,
+    pairingEndpoints: List<RoyallAdbEndpoint>,
+    connectEndpoints: List<RoyallAdbEndpoint>,
+    onHostChange: (String) -> Unit,
+    onPairingPortChange: (String) -> Unit,
+    onConnectPortChange: (String) -> Unit,
+    onPairingCodeChange: (String) -> Unit,
+    onLegacyPortChange: (String) -> Unit,
+    onGenerateQr: () -> Unit,
+    onSettings: () -> Unit,
+    onDiscover: () -> Unit,
+    onPair: () -> Unit,
+    onConnect: () -> Unit,
+    onLegacyConnect: () -> Unit,
+    onSelectEndpoint: (RoyallAdbEndpoint) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text("  Wireless ADB", style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                "Connect both phones to the same local network. Enable Wireless debugging on the target phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onSettings, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.DeveloperMode, contentDescription = null)
+                    Text(" Settings")
+                }
+                OutlinedButton(onClick = onDiscover, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Search, contentDescription = null)
+                    Text(" Discover")
+                }
+            }
+
+            Text("Pair target device by scanning a QR displayed on this host", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Generate the code here, then scan it on the target phone: Wireless debugging → Pair device with QR code.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = onGenerateQr,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.QrCode2, contentDescription = null)
+                Text(if (qrBitmap == null) " Show host pairing QR" else " Refresh host pairing QR")
+            }
+            if (qrBitmap != null) {
+                Image(
+                    bitmap = qrBitmap.asImageBitmap(),
+                    contentDescription = "Wireless ADB pairing QR code for the target phone to scan",
+                    modifier = Modifier
+                        .size(224.dp)
+                        .align(Alignment.CenterHorizontally)
+                )
+                Text(
+                    "Keep this QR visible while the target phone scans it.",
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Text("Manual pairing and connection", style = MaterialTheme.typography.titleSmall)
+            OutlinedTextField(
+                value = host,
+                onValueChange = onHostChange,
+                label = { Text("Target device IP address") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = pairingPort,
+                    onValueChange = onPairingPortChange,
+                    label = { Text("Pairing port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = connectPort,
+                    onValueChange = onConnectPortChange,
+                    label = { Text("Connect port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            OutlinedTextField(
+                value = pairingCode,
+                onValueChange = onPairingCodeChange,
+                label = { Text("Six-digit target pairing code") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPair, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Text("Pair")
+                }
+                Button(onClick = onConnect, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Link, contentDescription = null)
+                    Text(" Connect")
+                }
+            }
+
+            if (pairingEndpoints.isNotEmpty() || connectEndpoints.isNotEmpty()) {
+                Text("Discovered Wireless Debugging services", style = MaterialTheme.typography.titleSmall)
+                pairingEndpoints.forEach { endpoint ->
+                    EndpointRow(endpoint, "Pairing", onSelect = { onSelectEndpoint(endpoint) })
+                }
+                connectEndpoints.forEach { endpoint ->
+                    EndpointRow(endpoint, "Connect", onSelect = { onSelectEndpoint(endpoint) })
+                }
+            }
+
+            Text("Legacy ADB over TCP/IP", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Use only when the target has already enabled its TCP/IP ADB listener. Legacy TCP may be unencrypted.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = legacyPort,
+                    onValueChange = onLegacyPortChange,
+                    label = { Text("TCP/IP port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = onLegacyConnect, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Text("Connect TCP/IP")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusCard(
+    status: String,
+    output: String,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onDisconnect: () -> Unit,
+    canDisconnect: Boolean
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Connection status", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.weight(1f))
+                if (busy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    TextButton(onClick = onCancel) { Text("Cancel") }
+                }
+            }
+            Text(status, style = MaterialTheme.typography.bodySmall)
+            SelectionContainer {
+                Text(
+                    output,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                )
+            }
+            OutlinedButton(onClick = onDisconnect, enabled = canDisconnect && !busy) {
+                Text("Disconnect Wireless ADB")
+            }
+        }
+    }
+}
