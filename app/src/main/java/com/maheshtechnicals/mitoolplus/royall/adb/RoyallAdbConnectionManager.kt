@@ -102,7 +102,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         try {
             val shellInput = stream.openOutputStream()
             shellInput.write(command.toByteArray(StandardCharsets.UTF_8))
-            shellInput.write("\\nexit\\n".toByteArray(StandardCharsets.UTF_8))
+            shellInput.write("\nexit\n".toByteArray(StandardCharsets.UTF_8))
             shellInput.flush()
             BufferedReader(InputStreamReader(stream.openInputStream(), StandardCharsets.UTF_8)).use { reader ->
                 val result = StringBuilder()
