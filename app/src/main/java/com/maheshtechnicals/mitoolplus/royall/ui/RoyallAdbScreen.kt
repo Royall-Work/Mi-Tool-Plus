@@ -173,14 +173,34 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     val adbDeviceConnected = usbAdbAuthorized || networkConnected
 
     LaunchedEffect(usbAdb?.isConnected, usbAdb?.isAuthorized) {
-        if (usbAdbAuthorized) {
-            runCatching { RoyallAdbSessionService.start(context) }
+        when {
+            usbAdbAuthorized -> {
+                commandEngine.recordEvent("USB ADB connected", true, usbAdb?.productName.orEmpty().ifBlank { "Authorized device" })
+                runCatching { RoyallAdbSessionService.start(context) }
+            }
+            usbAdb?.isConnected == true -> {
+                commandEngine.recordEvent("USB authorization pending", false, "Approve the USB debugging prompt on the target device.")
+            }
+            usbAdb != null -> {
+                commandEngine.recordEvent("USB ADB disconnected", false, "The USB device is no longer available.")
+            }
         }
     }
 
-    LaunchedEffect(manager) {
+    LaunchedEffect(manager, commandEngine) {
+        var previous = manager.connected()
+        networkConnected = previous
         while (true) {
-            networkConnected = manager.connected()
+            val connectedNow = manager.connected()
+            if (connectedNow != previous) {
+                commandEngine.recordEvent(
+                    if (connectedNow) "Wireless ADB connected" else "Wireless ADB disconnected",
+                    connectedNow,
+                    manager.connectionEndpoint().ifBlank { manager.connectionLabel() }
+                )
+                previous = connectedNow
+            }
+            networkConnected = connectedNow
             delay(1500)
         }
     }
