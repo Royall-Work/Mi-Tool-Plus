@@ -499,7 +499,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                 )
                 if (mainTab == RoyallMainTab.ADB) {
                     TabRow(selectedTabIndex = adbTab) {
-                        listOf("Connection", "Apps", "Shell").forEachIndexed { index, title ->
+                        listOf("Connection", "Apps", "Files", "Shell").forEachIndexed { index, title ->
                             Tab(
                                 selected = adbTab == index,
                                 onClick = { adbTab = index },
@@ -603,64 +603,21 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                     }
 
                     1 -> {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Text("  App management", style = MaterialTheme.typography.titleMedium)
-                                }
-                                Text(
-                                    "Lists third-party packages and supports launch, force-stop and uninstall. USB OTG is preferred when an authorized USB ADB device is connected; otherwise Wireless ADB is used.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedButton(onClick = ::loadApps, enabled = !busy) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null)
-                                        Text(" Refresh apps")
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Text(
-                                        if (appsLoaded) "${apps.size} apps · $appSource" else "Not loaded",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                OutlinedTextField(
-                                    value = appSearch,
-                                    onValueChange = { appSearch = it },
-                                    label = { Text("Filter package names") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                if (!appsLoaded) {
-                                    Text(
-                                        "Connect an ADB device, then refresh the package list.",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                } else {
-                                    val visibleApps = apps.filter { it.contains(appSearch, ignoreCase = true) }
-                                    if (visibleApps.isEmpty()) {
-                                        Text("No matching packages.", style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    visibleApps.forEach { packageName ->
-                                        AppPackageRow(
-                                            packageName = packageName,
-                                            enabled = !busy,
-                                            onLaunch = { runAppAction(packageName, "Launch") },
-                                            onForceStop = { runAppAction(packageName, "Force stop") },
-                                            onUninstall = { pendingUninstall = packageName }
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        RoyallAppManagerScreen(
+                            busy = busy,
+                            execute = { command -> executeAdbCommand(command).second },
+                            onBusyChange = { busy = it },
+                            onStatus = { status = it }
+                        )
+                    }
+
+                    2 -> {
+                        RoyallFileManagerScreen(
+                            busy = busy,
+                            execute = { command -> executeAdbCommand(command).second },
+                            onBusyChange = { busy = it },
+                            onStatus = { status = it }
+                        )
                     }
 
                     else -> {
