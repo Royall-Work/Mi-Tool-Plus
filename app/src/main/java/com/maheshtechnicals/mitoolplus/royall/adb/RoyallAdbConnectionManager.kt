@@ -37,6 +37,7 @@ import java.security.PrivateKey
 import java.security.cert.Certificate
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import javax.security.auth.x500.X500Principal
 
 /**
@@ -49,7 +50,7 @@ import javax.security.auth.x500.X500Principal
 class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbConnectionManager() {
 
     private val identity = RoyallAdbIdentity.load(context.applicationContext)
-    @Volatile private var activeShellStream: AdbStream? = null
+    private val activeCommandStreams = ConcurrentHashMap.newKeySet<AdbStream>()
 
     init {
         setApi(Build.VERSION.SDK_INT)
@@ -88,13 +89,14 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         "Connected to $cleanHost:$port"
     }
 
-    suspend fun executeShellCommand(command: String): String = withContext(Dispatchers.IO) {
+    suspend fun executeShellCommand(command: String, maxOutputChars: Int = 24000): String = withContext(Dispatchers.IO) {
         require(command.isNotBlank()) { "Command cannot be empty." }
-        require(command.length <= 512 && !command.contains('\u0000')) { "Command is too long or invalid." }
+        require(command.length <= 8192 && !command.contains('\u0000')) { "Command is too long or invalid." }
+        require(maxOutputChars in 1024..1_000_000) { "Invalid output buffer size." }
         if (!isConnected()) throw IOException("Connect an ADB device first.")
 
         val stream: AdbStream = openStream("shell:$command")
-        activeShellStream = stream
+        activeCommandStreams.add(stream)
         try {
             BufferedReader(InputStreamReader(stream.openInputStream(), StandardCharsets.UTF_8)).use { reader ->
                 val result = StringBuilder()
@@ -103,15 +105,15 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
                     val count = reader.read(buffer)
                     if (count < 0) break
                     if (count == 0) continue
-                    val remaining = 24000 - result.length
-                    if (remaining <= 0) break
-                    result.append(buffer, 0, minOf(count, remaining))
-                    if (result.length >= 24000) break
+                    result.append(buffer, 0, count)
+                    if (result.length > maxOutputChars) {
+                        result.delete(0, result.length - maxOutputChars)
+                    }
                 }
                 result.toString().trim().ifBlank { "(no output)" }
             }
         } finally {
-            if (activeShellStream === stream) activeShellStream = null
+            activeCommandStreams.remove(stream)
             runCatching { stream.close() }
         }
     }
