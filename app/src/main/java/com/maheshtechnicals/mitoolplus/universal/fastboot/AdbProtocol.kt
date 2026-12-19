@@ -769,12 +769,19 @@ class AdbUsbDevice(
 
             var remoteId = 0
             var remoteClosed = false
+            var ioFailed = false
             val out = StringBuilder()
             val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1500L)
 
             while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
-                val pkt = readPacket(1500)
-                if (pkt == null) continue
+                val pkt = when (val outcome = readPacketOutcome(1500)) {
+                    is ReadOutcome.Timeout -> continue
+                    is ReadOutcome.IoError -> {
+                        ioFailed = true
+                        break
+                    }
+                    is ReadOutcome.Packet -> outcome.message
+                }
                 if (pkt.arg1 != localId) continue
                 when (pkt.command) {
                     AdbConstants.A_OKAY -> {
@@ -796,10 +803,11 @@ class AdbUsbDevice(
                     }
                 }
             }
-            if (!remoteClosed) sendClose(localId, remoteId)
+            if (!remoteClosed && !closed && !ioFailed && remoteId != 0) sendClose(localId, remoteId)
             when {
                 isCancelled() -> Pair(false, "ADB command cancelled.")
-                !remoteClosed && !closed -> Pair(false, "ADB command timed out after ${timeoutMs} ms.\n${out}".trim())
+                ioFailed || closed -> Pair(false, "USB ADB device disconnected.")
+                !remoteClosed -> Pair(false, "ADB command timed out after ${timeoutMs} ms.\n${out}".trim())
                 else -> Pair(true, out.toString().trim().ifEmpty { "Command completed" })
             }
         }
