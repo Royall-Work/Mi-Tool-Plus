@@ -906,7 +906,7 @@ class AdbUsbDevice(
                                     while (pendingSyncBytes.size - offset >= 8 && !finished) {
                                         val tag = String(pendingSyncBytes, offset, 4, Charsets.US_ASCII)
                                         val value = ByteBuffer.wrap(pendingSyncBytes, offset + 4, 4)
-                                            .order(ByteOrder.LITTLE_ENDIAN).int
+                                            .order(ByteOrder.LITTLE_ENDIAN).getInt()
                                         when (tag) {
                                             "DATA" -> {
                                                 if (value !in 0..65536) throw IOException("Invalid USB ADB sync data frame.")
@@ -1054,8 +1054,10 @@ class AdbUsbDevice(
                                     if (remoteId == 0) remoteId = pkt.arg0
                                     val data = ByteBuffer.wrap(pkt.payload).order(ByteOrder.LITTLE_ENDIAN)
                                     if (data.remaining() < 8) throw IOException("Invalid USB ADB upload result.")
-                                    val tag = String(ByteArray(4).also(data::get), Charsets.US_ASCII)
-                                    val length = data.int
+                                    val tagBytes = ByteArray(4)
+                                    data.get(tagBytes)
+                                    val tag = String(tagBytes, Charsets.US_ASCII)
+                                    val length = data.getInt()
                                     when (tag) {
                                         "OKAY" -> {
                                             if (length != 0) throw IOException("Invalid USB ADB upload confirmation.")
@@ -1065,7 +1067,8 @@ class AdbUsbDevice(
                                             if (length !in 0..65536 || length > data.remaining()) {
                                                 throw IOException("Invalid USB ADB upload error.")
                                             }
-                                            val message = ByteArray(length).also(data::get)
+                                            val message = ByteArray(length)
+                                            data.get(message)
                                             throw IOException(String(message, Charsets.UTF_8))
                                         }
                                         else -> throw IOException("Unexpected USB ADB upload result: $tag")
