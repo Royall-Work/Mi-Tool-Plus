@@ -820,6 +820,7 @@ class AdbUsbDevice(
         isCancelled: () -> Boolean = { false }
     ): Long = withContext(Dispatchers.IO) {
         require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
+        if (isCancelled()) throw IOException("File download cancelled.")
         if (!isAuthorized) connectHandshake() ?: throw IOException("USB ADB authorization failed.")
         ioMutex.withLock {
             if (closed || !isAuthorized) throw IOException("USB ADB device is not connected.")
@@ -835,7 +836,7 @@ class AdbUsbDevice(
                 if (!sendPacket(AdbMessage.create(AdbConstants.A_OPEN, localId, 0, service), 5000)) {
                     throw IOException("Failed to open USB ADB sync service.")
                 }
-                while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+                while (System.currentTimeMillis() < deadline && !closed) {
                     when (val outcome = readPacketOutcome(1500)) {
                         is ReadOutcome.Timeout -> continue
                         is ReadOutcome.IoError -> throw IOException("USB ADB connection was lost while opening sync.")
@@ -957,6 +958,7 @@ class AdbUsbDevice(
         isCancelled: () -> Boolean = { false }
     ): Long = withContext(Dispatchers.IO) {
         require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
+        if (isCancelled()) throw IOException("File upload cancelled.")
         if (!isAuthorized) connectHandshake() ?: throw IOException("USB ADB authorization failed.")
         ioMutex.withLock {
             if (closed || !isAuthorized) throw IOException("USB ADB device is not connected.")
@@ -966,8 +968,8 @@ class AdbUsbDevice(
             var remoteClosed = false
             var sent = 0L
             val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(5_000L)
-            fun waitForAck(): Boolean {
-                while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+            fun waitForAck(respectCancellation: Boolean = true): Boolean {
+                while (System.currentTimeMillis() < deadline && !closed && (!respectCancellation || !isCancelled())) {
                     when (val outcome = readPacketOutcome(1500)) {
                         is ReadOutcome.Timeout -> continue
                         is ReadOutcome.IoError -> return false
@@ -994,8 +996,9 @@ class AdbUsbDevice(
                 if (!sendPacket(AdbMessage.create(AdbConstants.A_OPEN, localId, 0, service), 5000)) {
                     throw IOException("Failed to open USB ADB sync service.")
                 }
-                if (!waitForAck()) throw IOException(if (isCancelled()) "File upload cancelled." else "Target did not open ADB sync.")
+                if (!waitForAck(respectCancellation = false)) throw IOException(if (isCancelled()) "File upload cancelled." else "Target did not open ADB sync.")
                 streamOpened = true
+                if (isCancelled()) throw IOException("File upload cancelled.")
 
                 val destination = "$remotePath,$mode".toByteArray(Charsets.UTF_8)
                 val sendRequest = ByteBuffer.allocate(8 + destination.size).order(ByteOrder.LITTLE_ENDIAN)
