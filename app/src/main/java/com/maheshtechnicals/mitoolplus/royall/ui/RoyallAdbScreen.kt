@@ -608,7 +608,8 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             busy = busy,
                             execute = { command -> executeAdbCommand(command).second },
                             onBusyChange = { busy = it },
-                            onStatus = { status = it }
+                            onStatus = { status = it },
+                            onCancel = ::cancelAdbOperation
                         )
                     }
 
@@ -618,6 +619,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             execute = { command -> executeAdbCommand(command).second },
                             onBusyChange = { busy = it },
                             onStatus = { status = it },
+                            onCancel = ::cancelAdbOperation,
                             canTransfer = usbAdb?.isConnected != true && manager.connected(),
                             pull = { remotePath, output ->
                                 if (usbAdb?.isConnected == true || !manager.connected()) {
