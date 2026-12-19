@@ -1,6 +1,5 @@
 package com.maheshtechnicals.mitoolplus.ui.navigation
 
-import android.content.Intent
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
@@ -28,13 +27,14 @@ import androidx.navigation.compose.*
 import com.maheshtechnicals.mitoolplus.ui.screens.*
 import com.maheshtechnicals.mitoolplus.universal.ui.UniversalHostScreen
 import com.maheshtechnicals.mitoolplus.viewmodel.MiToolViewModel
-import com.maheshtechnicals.mitoolplus.royall.ui.RoyallAdbActivity
 
 sealed class Route(val path: String, val label: String, val icon: ImageVector) {
     data object Dashboard : Route("dashboard", "Home", Icons.Rounded.SpaceDashboard)
     data object Unlock : Route("unlock", "Unlock", Icons.Rounded.LockOpen)
     data object Flash : Route("flash", "Flash", Icons.Rounded.FlashOn)
     data object Universal : Route("universal", "Universal", Icons.Rounded.DeveloperBoard)
+    data object Adb : Route("adb", "ADB", Icons.Rounded.Terminal)
+    data object Fastboot : Route("fastboot", "Fastboot", Icons.Rounded.Memory)
     data object Settings : Route("settings", "Settings", Icons.Rounded.Tune)
     data object Assistant : Route("assistant", "Mi Assistant", Icons.Rounded.SystemUpdate)
     data object Community : Route("community", "Mi Apply", Icons.Rounded.VerifiedUser)
@@ -75,7 +75,7 @@ fun MiToolApp(viewModel: MiToolViewModel) {
         }
     }
 
-    val topLevelTabs = listOf(Route.Dashboard, Route.Unlock, Route.Flash, Route.Universal, Route.Settings)
+    val topLevelTabs = listOf(Route.Dashboard, Route.Unlock, Route.Flash, Route.Universal, Route.Adb, Route.Fastboot, Route.Settings)
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
@@ -230,7 +230,7 @@ fun MiToolApp(viewModel: MiToolViewModel) {
                     onOpenCommunity = { navController.navigate(Route.Community.path) },
                     onOpenExtractor = { navController.navigate(Route.Extractor.path) },
                     onOpenDownloadHub = { navController.navigate(Route.DownloadHub.path) { launchSingleTop = true } },
-                    onOpenRoyallTools = { activity?.let { host -> host.startActivity(Intent(host, RoyallAdbActivity::class.java)) } }
+                    onOpenRoyallTools = { navigateToTab(Route.Adb.path) }
                 )
             }
 
@@ -310,6 +310,20 @@ fun MiToolApp(viewModel: MiToolViewModel) {
             }
             composable(Route.RootDownload.path) {
                 com.maheshtechnicals.mitoolplus.ui.screens.RootManagerScreen(onBack = { navController.popBackStack() })
+            }
+
+            composable(Route.Adb.path) {
+                com.maheshtechnicals.mitoolplus.royall.ui.RoyallAdbScreen(
+                    showFastboot = false,
+                    onBack = { navigateToTab(Route.Dashboard.path) }
+                )
+            }
+
+            composable(Route.Fastboot.path) {
+                com.maheshtechnicals.mitoolplus.royall.ui.RoyallAdbScreen(
+                    showFastboot = true,
+                    onBack = { navigateToTab(Route.Dashboard.path) }
+                )
             }
 
             composable(Route.Universal.path) {
