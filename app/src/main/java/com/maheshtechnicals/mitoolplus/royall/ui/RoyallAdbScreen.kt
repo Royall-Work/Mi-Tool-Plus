@@ -94,6 +94,7 @@ import com.google.zxing.LuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbConnectionManager
+import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbCommandEngine
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbSessionService
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbEndpoint
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbEndpointType
@@ -130,6 +131,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val manager = remember(context) { RoyallAdbConnectionManager.getInstance(context) }
+    val commandEngine = remember(context) { RoyallAdbCommandEngine(context) }
 
     val usbAdb by RoyallAdbUsbBridge.deviceFlow.collectAsState()
     val usbAwaitingAuth by RoyallAdbUsbBridge.awaitingAuthorizationFlow.collectAsState()
@@ -267,8 +269,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     }
 
     fun cancelAdbOperation() {
-        manager.cancelCurrentCommand()
-        RoyallAdbUsbBridge.cancelCurrentCommand()
+        commandEngine.cancelCurrentOperation()
         activeOperation?.cancel()
         activeOperation = null
         busy = false
@@ -276,22 +277,8 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     }
 
     suspend fun executeAdbCommand(command: String, maxOutputChars: Int = 128000, timeoutMs: Long = 45000L): Pair<String, String> {
-        val usb = RoyallAdbUsbBridge.deviceFlow.value
-        if (usb?.isConnected == true && usb.isAuthorized) {
-            val result = if (command.startsWith("pm list packages")) {
-                RoyallAdbUsbBridge.executeLongOutput(command, maxOutputChars, timeoutMs)
-            } else {
-                RoyallAdbUsbBridge.executeShell(command, timeoutMs)
-            }
-            return "USB OTG" to result
-        }
-        if (manager.connected()) {
-            return "Wireless ADB" to manager.executeShellCommand(command, maxOutputChars, timeoutMs)
-        }
-        if (usb?.isConnected == true && !usb.isAuthorized) {
-            throw IOException("USB ADB is waiting for authorization. Approve the USB debugging prompt or connect over Wi-Fi.")
-        }
-        throw IOException("No authorized ADB device. Connect by USB or Wireless Debugging first.")
+        val result = commandEngine.execute(command, maxOutputChars, timeoutMs)
+        return result.transport.label to result.output
     }
 
     fun startDiscovery() {
@@ -581,7 +568,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                 )
                 if (mainTab == RoyallMainTab.ADB) {
                     TabRow(selectedTabIndex = adbTab) {
-                        listOf("Connection", "Apps", "Files", "Shell").forEachIndexed { index, title ->
+                        listOf("Connection", "Apps", "Files", "Shell", "Health").forEachIndexed { index, title ->
                             Tab(
                                 selected = adbTab == index,
                                 onClick = { adbTab = index },
@@ -782,26 +769,14 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             onStatus = { status = it },
                             onCancel = ::cancelAdbOperation,
                             canTransfer = (usbAdb?.isConnected == true && usbAdb?.isAuthorized == true) || manager.connected(),
-                            pull = { remotePath, output ->
-                                when {
-                                    usbAdb?.isConnected == true && usbAdb?.isAuthorized == true -> RoyallAdbUsbBridge.pullFile(remotePath, output)
-                                    manager.connected() -> manager.pullFile(remotePath, output)
-                                    else -> throw IOException("Connect an ADB device before downloading files.")
-                                }
-                            },
-                            push = { input, remotePath ->
-                                when {
-                                    usbAdb?.isConnected == true && usbAdb?.isAuthorized == true -> RoyallAdbUsbBridge.pushFile(input, remotePath)
-                                    manager.connected() -> manager.pushFile(input, remotePath)
-                                    else -> throw IOException("Connect an ADB device before uploading files.")
-                                }
-                            },
+                            pull = { remotePath, output -> commandEngine.pullFile(remotePath, output) },
+                            push = { input, remotePath -> commandEngine.pushFile(input, remotePath) },
                             operationScope = scope
                         )
                         }
                     }
 
-                    else -> {
+                    3 -> {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -840,6 +815,17 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                    }
+                }
+                    else -> {
+                        RoyallAdbDiagnosticsScreen(
+                            engine = commandEngine,
+                            busy = busy,
+                            onBusyChange = { busy = it },
+                            onStatus = { status = it },
+                            onCancel = ::cancelAdbOperation,
+                            operationScope = scope
+                        )
                     }
                 }
             } else {
