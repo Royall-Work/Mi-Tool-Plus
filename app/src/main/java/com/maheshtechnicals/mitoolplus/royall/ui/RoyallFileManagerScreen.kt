@@ -85,6 +85,7 @@ internal fun RoyallFileManagerScreen(
     execute: suspend (String) -> String,
     onBusyChange: (Boolean) -> Unit,
     onStatus: (String) -> Unit,
+    onCancel: () -> Unit,
     canTransfer: Boolean,
     pull: suspend (String, java.io.OutputStream) -> Long,
     push: suspend (java.io.InputStream, String) -> Long
@@ -224,7 +225,10 @@ internal fun RoyallFileManagerScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text("  Target File Manager", style = MaterialTheme.typography.titleMedium)
-                    if (busy) CircularProgressIndicator(Modifier.padding(start = 10.dp))
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.padding(start = 10.dp))
+                        TextButton(onClick = onCancel) { Text("Cancel") }
+                    }
                 }
                 Text("Browse accessible target paths. Supports folder creation, rename, copy, move, delete and text-file preview. Android permission boundaries still apply.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(value = pathInput, onValueChange = { pathInput = it }, label = { Text("Remote path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
