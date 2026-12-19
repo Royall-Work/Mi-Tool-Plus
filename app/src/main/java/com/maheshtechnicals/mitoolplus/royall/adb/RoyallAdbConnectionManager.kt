@@ -65,7 +65,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         withContext(Dispatchers.IO) {
             val cleanHost = validateHost(host)
             require(pairingPort in 1..65535) { "Enter a valid pairing port." }
-            require(pairingCode.length in 6..32) { "Enter the six-digit code or QR pairing password." }
+            require(pairingCode.matches(Regex("\\d{6}"))) { "ADB Wireless Debugging requires the six-digit pairing code." }
 
             disconnectQuietly()
             val paired = superPair(cleanHost, pairingPort, pairingCode)

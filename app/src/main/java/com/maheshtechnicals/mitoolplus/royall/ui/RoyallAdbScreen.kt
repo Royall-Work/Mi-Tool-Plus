@@ -1138,7 +1138,7 @@ private fun parseAdbQrPayload(payload: String): Pair<String, String>? {
     val service = Regex("(?:^|;)S:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
     val password = Regex("(?:^|;)P:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
     if (service.isNullOrBlank() || password.isNullOrBlank()) return null
-    if (password.length !in 6..32) return null
+    if (!password.matches(Regex("\\d{6}"))) return null
     return service to password
 }
 
