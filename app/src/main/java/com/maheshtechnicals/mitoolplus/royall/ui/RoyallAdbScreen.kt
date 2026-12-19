@@ -289,14 +289,10 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     }
 
     fun generateHostQr() {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
         val secureRandom = SecureRandom()
-        fun token(length: Int) = buildString(length) {
-            repeat(length) { append(alphabet[secureRandom.nextInt(alphabet.length)]) }
-        }
-        // Android's built-in Wireless Debugging QR handler expects the "studio-" instance prefix.
-        qrServiceName = "studio-${token(10)}"
-        qrPassword = token(16)
+        val suffix = secureRandom.nextInt().toUInt().toString(16).padStart(8, '0')
+        qrServiceName = "royall_$suffix"
+        qrPassword = (100000 + secureRandom.nextInt(900000)).toString()
         qrPayload = "WIFI:T:ADB;S:$qrServiceName;P:$qrPassword;;"
         val matrix = QRCodeWriter().encode(qrPayload, BarcodeFormat.QR_CODE, 720, 720)
         qrBitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888).apply {
@@ -307,7 +303,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
         pendingQrConnectHost = ""
         qrPairComplete = false
         qrPairInProgress = false
-        status = "QR ready. On the target phone, scan this code from its Wireless debugging pairing screen."
+        status = "QR ready. On the target phone, open Wireless debugging → Pair device with QR code and scan this host code."
         startDiscovery()
     }
 
