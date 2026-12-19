@@ -27,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.InputStreamReader
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
@@ -120,6 +122,110 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         activeShellStream = null
         runCatching { stream?.close() }
     }
+
+    /** Downloads a remote file through ADB sync without routing binary data through shell text. */
+    suspend fun pullFile(remotePath: String, sink: OutputStream): Long = withContext(Dispatchers.IO) {
+        require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
+        if (!isConnected()) throw IOException("Connect a wireless ADB device before transferring files.")
+        val stream = openStream("sync:")
+        activeShellStream = stream
+        try {
+            val input = DataInputStream(stream.openInputStream())
+            val output = DataOutputStream(stream.openOutputStream())
+            writeSyncRequest(output, "RECV", remotePath)
+            var received = 0L
+            while (true) {
+                val id = readSyncId(input)
+                val value = readIntLittleEndian(input)
+                when (id) {
+                    "DATA" -> {
+                        if (value !in 0..65536) throw IOException("Invalid ADB sync data frame.")
+                        val buffer = ByteArray(value)
+                        input.readFully(buffer)
+                        sink.write(buffer)
+                        received += value
+                    }
+                    "DONE" -> {
+                        sink.flush()
+                        return@withContext received
+                    }
+                    "FAIL" -> {
+                        val message = ByteArray(value.coerceIn(0, 65536)).also(input::readFully)
+                        throw IOException(String(message, StandardCharsets.UTF_8))
+                    }
+                    else -> throw IOException("Unexpected ADB sync response: $id")
+                }
+            }
+            0L
+        } finally {
+            if (activeShellStream === stream) activeShellStream = null
+            runCatching { stream.close() }
+        }
+    }
+
+    /** Uploads a local file through ADB sync; the authenticated ADB connection remains open. */
+    suspend fun pushFile(source: InputStream, remotePath: String, mode: Int = 420): Long =
+        withContext(Dispatchers.IO) {
+            require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
+            if (!isConnected()) throw IOException("Connect a wireless ADB device before transferring files.")
+            val stream = openStream("sync:")
+            activeShellStream = stream
+            try {
+                val input = DataInputStream(stream.openInputStream())
+                val output = DataOutputStream(stream.openOutputStream())
+                writeSyncRequest(output, "SEND", "$remotePath,$mode")
+                val buffer = ByteArray(65536)
+                var sent = 0L
+                while (true) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    writeSyncHeader(output, "DATA", count)
+                    output.write(buffer, 0, count)
+                    output.flush()
+                    sent += count
+                }
+                writeSyncHeader(output, "DONE", (System.currentTimeMillis() / 1000L).toInt())
+                val id = readSyncId(input)
+                val value = readIntLittleEndian(input)
+                when (id) {
+                    "OKAY" -> sent
+                    "FAIL" -> {
+                        val message = ByteArray(value.coerceIn(0, 65536)).also(input::readFully)
+                        throw IOException(String(message, StandardCharsets.UTF_8))
+                    }
+                    else -> throw IOException("Unexpected ADB sync response: $id")
+                }
+            } finally {
+                if (activeShellStream === stream) activeShellStream = null
+                runCatching { stream.close() }
+            }
+        }
+
+    private fun writeSyncRequest(output: DataOutputStream, id: String, argument: String) {
+        val bytes = argument.toByteArray(StandardCharsets.UTF_8)
+        writeSyncHeader(output, id, bytes.size)
+        output.write(bytes)
+        output.flush()
+    }
+
+    private fun writeSyncHeader(output: DataOutputStream, id: String, value: Int) {
+        output.write(id.toByteArray(StandardCharsets.US_ASCII))
+        output.write(value and 0xff)
+        output.write((value ushr 8) and 0xff)
+        output.write((value ushr 16) and 0xff)
+        output.write((value ushr 24) and 0xff)
+    }
+
+    private fun readSyncId(input: DataInputStream): String =
+        String(ByteArray(4).also(input::readFully), StandardCharsets.US_ASCII)
+
+    private fun readIntLittleEndian(input: DataInputStream): Int =
+        input.readUnsignedByte() or
+            (input.readUnsignedByte() shl 8) or
+            (input.readUnsignedByte() shl 16) or
+            (input.readUnsignedByte() shl 24)
+
 
     suspend fun disconnectSession() = withContext(Dispatchers.IO) {
         disconnect()
