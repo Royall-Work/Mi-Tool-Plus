@@ -1,0 +1,214 @@
+package com.maheshtechnicals.mitoolplus.royall.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+private data class RoyallRemoteApp(
+    val packageName: String,
+    val isSystem: Boolean,
+    val versionCode: String
+)
+
+@Composable
+internal fun RoyallAppManagerScreen(
+    busy: Boolean,
+    execute: suspend (String) -> String,
+    onBusyChange: (Boolean) -> Unit,
+    onStatus: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var apps by remember { mutableStateOf<List<RoyallRemoteApp>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("All") }
+    var selected by remember { mutableStateOf<RoyallRemoteApp?>(null) }
+    var details by remember { mutableStateOf("Loading app details…") }
+    var confirmAction by remember { mutableStateOf<Pair<RoyallRemoteApp, String>?>(null) }
+
+    fun run(command: String, success: String) {
+        if (busy) return
+        scope.launch {
+            onBusyChange(true)
+            try {
+                val output = execute(command)
+                onStatus(output.ifBlank { success })
+                if (command.startsWith("pm uninstall") && output.contains("Success", true)) {
+                    apps = apps.filterNot { it.packageName == selected?.packageName }
+                    selected = null
+                }
+            } catch (error: Exception) {
+                onStatus(error.message ?: "ADB app operation failed.")
+            } finally {
+                onBusyChange(false)
+            }
+        }
+    }
+
+    fun refresh() {
+        if (busy) return
+        scope.launch {
+            onBusyChange(true)
+            onStatus("Loading user and system packages…")
+            try {
+                val raw = execute("pm list packages -s --show-versioncode; echo __ROYALL_USER__; pm list packages -3 --show-versioncode")
+                val parsed = raw.lineSequence().mapNotNull { line ->
+                    val value = line.trim()
+                    if (!value.startsWith("package:")) return@mapNotNull null
+                    val body = value.removePrefix("package:")
+                    val name = body.substringBefore(' ').trim()
+                    if (!name.matches(Regex("[A-Za-z0-9_.]+"))) return@mapNotNull null
+                    val code = Regex("versionCode:(\\d+)").find(body)?.groupValues?.get(1) ?: "—"
+                    RoyallRemoteApp(name, !raw.substringBefore("__ROYALL_USER__").contains(value), code)
+                }.distinctBy { it.packageName }.sortedBy { it.packageName }
+                apps = parsed
+                loaded = true
+                onStatus("Loaded ${parsed.size} system and user packages.")
+            } catch (error: Exception) {
+                onStatus(error.message ?: "Could not load installed packages.")
+            } finally {
+                onBusyChange(false)
+            }
+        }
+    }
+
+    fun inspect(app: RoyallRemoteApp) {
+        selected = app
+        if (busy) return
+        scope.launch {
+            onBusyChange(true)
+            try {
+                val raw = execute("dumpsys package ${app.packageName}")
+                val fields = listOf(
+                    "versionName" to Regex("versionName=([^\\s]+)"),
+                    "versionCode" to Regex("versionCode=(\\d+)"),
+                    "userId" to Regex("userId=(\\d+)"),
+                    "codePath" to Regex("codePath=([^\\r\\n]+)"),
+                    "dataDir" to Regex("dataDir=([^\\r\\n]+)"),
+                    "firstInstallTime" to Regex("firstInstallTime=([^\\r\\n]+)"),
+                    "lastUpdateTime" to Regex("lastUpdateTime=([^\\r\\n]+)")
+                )
+                details = fields.joinToString("\\n") { (label, regex) ->
+                    "$label: ${regex.find(raw)?.groupValues?.getOrNull(1) ?: "Unavailable"}"
+                } + "\\nData size: Android shell access may restrict private app data."
+            } catch (error: Exception) {
+                details = error.message ?: "Could not read package details."
+            } finally {
+                onBusyChange(false)
+            }
+        }
+    }
+
+    val visible = apps.filter { app ->
+        (filter == "All" || (filter == "System" && app.isSystem) || (filter == "User" && !app.isSystem)) &&
+            (app.packageName.contains(search, true))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("  Target App Manager", style = MaterialTheme.typography.titleMedium)
+                }
+                Text("Loads installed system and user packages, version codes, and on-demand package details. App actions run on the connected target.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = ::refresh, enabled = !busy) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        Text(" Refresh")
+                    }
+                    if (busy) CircularProgressIndicator(Modifier.padding(start = 12.dp))
+                    Text("${if (loaded) visible.size else 0} shown", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search package") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("All", "User", "System").forEach { option ->
+                        FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) })
+                    }
+                }
+            }
+        }
+        if (!loaded) {
+            Text("Connect an authorized ADB device, then refresh the package list.", style = MaterialTheme.typography.bodyMedium)
+        } else if (visible.isEmpty()) {
+            Text("No matching packages.", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                items(visible, key = { it.packageName }) { app ->
+                    Card(onClick = { inspect(app) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Android, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                    Text(app.packageName, style = MaterialTheme.typography.bodyMedium)
+                                    Text("${if (app.isSystem) "System" else "User"} app · versionCode ${app.versionCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = { inspect(app) }, enabled = !busy) { Text("Details") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { run("monkey -p ${app.packageName} 1", "Launch requested.") }, enabled = !busy) { Text("Launch") }
+                                TextButton(onClick = { run("am force-stop ${app.packageName}", "App force-stopped.") }, enabled = !busy) { Text("Force stop") }
+                                TextButton(onClick = { confirmAction = app to "uninstall" }, enabled = !busy) { Text("Uninstall") }
+                                TextButton(onClick = { confirmAction = app to "clear" }, enabled = !busy) { Text("Clear data") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selected?.let { app ->
+        AlertDialog(
+            onDismissRequest = { selected = null },
+            title = { Text(app.packageName) },
+            text = { Text(details, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = { selected = null }) { Text("Close") } }
+        )
+    }
+    confirmAction?.let { (app, action) ->
+        AlertDialog(
+            onDismissRequest = { confirmAction = null },
+            title = { Text(if (action == "uninstall") "Uninstall app?" else "Clear app data?") },
+            text = { Text(if (action == "uninstall") "Remove ${app.packageName} for the current Android user?" else "Delete the app's data for ${app.packageName}? This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAction = null
+                    val cmd = if (action == "uninstall") "pm uninstall --user 0 ${app.packageName}" else "pm clear ${app.packageName}"
+                    run(cmd, "Action completed.")
+                }) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { confirmAction = null }) { Text("Cancel") } }
+        )
+    }
+}
