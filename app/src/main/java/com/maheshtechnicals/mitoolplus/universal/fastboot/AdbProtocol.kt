@@ -733,7 +733,7 @@ class AdbUsbDevice(
     suspend fun rebootToSideload(): Boolean = reboot("sideload")
     suspend fun rebootToSideloadAutoReboot(): Boolean = reboot("sideload-auto-reboot")
 
-    suspend fun executeCommand(cmd: String, timeoutMs: Long = 8000L): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    suspend fun executeCommand(cmd: String, timeoutMs: Long = 8000L, isCancelled: () -> Boolean = { false }): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val clean = cmd.trim().removePrefix("adb").trim()
         if (clean.startsWith("reboot")) {
             val target = clean.removePrefix("reboot").trim()
@@ -767,11 +767,14 @@ class AdbUsbDevice(
             }
 
             var remoteId = 0
+            var remoteClosed = false
             val out = StringBuilder()
             val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1500L)
 
-            while (System.currentTimeMillis() < deadline && !closed) {
-                val pkt = readPacket(1500) ?: break
+            while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+                val pkt = readPacket(1500)
+                if (pkt == null) continue
+                if (pkt.arg1 != localId) continue
                 when (pkt.command) {
                     AdbConstants.A_OKAY -> {
                         if (remoteId == 0) remoteId = pkt.arg0
@@ -780,16 +783,24 @@ class AdbUsbDevice(
                         if (remoteId == 0) remoteId = pkt.arg0
                         if (pkt.payload.isNotEmpty()) {
                             out.append(String(pkt.payload, Charsets.UTF_8))
+                            if (out.length > 24000) out.delete(0, out.length - 24000)
                         }
                         if (remoteId != 0) sendOkay(localId, remoteId)
                     }
                     AdbConstants.A_CLSE -> {
+                        if (remoteId == 0) remoteId = pkt.arg0
                         if (remoteId != 0) sendClose(localId, remoteId)
+                        remoteClosed = true
                         break
                     }
                 }
             }
-            Pair(true, out.toString().trim().ifEmpty { "Command completed" })
+            if (!remoteClosed) sendClose(localId, remoteId)
+            when {
+                isCancelled() -> Pair(false, "ADB command cancelled.")
+                !remoteClosed && !closed -> Pair(false, "ADB command timed out after ${timeoutMs} ms.\n${out}".trim())
+                else -> Pair(true, out.toString().trim().ifEmpty { "Command completed" })
+            }
         }
     }
 
