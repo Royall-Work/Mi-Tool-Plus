@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private data class RoyallAppVisual(val label: String, val icon: Bitmap?, val versionName: String?)
 
@@ -60,6 +61,7 @@ internal fun RoyallAppManagerScreen(
     loadVisual: suspend (String) -> Triple<String, Bitmap?, String?>?
 ) {
     val scope = rememberCoroutineScope()
+    val iconLoadMutex = remember { Mutex() }
     var apps by remember { mutableStateOf<List<RoyallRemoteApp>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
@@ -198,6 +200,17 @@ internal fun RoyallAppManagerScreen(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
                 items(visible, key = { it.packageName }) { app ->
+                    LaunchedEffect(app.packageName) {
+                        if (visuals[app.packageName] == null) {
+                            iconLoadMutex.withLock {
+                                if (visuals[app.packageName] == null) {
+                                    runCatching { loadVisual(app.packageName) }.getOrNull()?.let { visual ->
+                                        visuals = visuals + (app.packageName to RoyallAppVisual(visual.first, visual.second, visual.third))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
