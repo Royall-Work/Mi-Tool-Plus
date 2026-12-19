@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -194,7 +195,7 @@ internal fun RoyallAppManagerScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 val visual = visuals[app.packageName]
                                 if (visual?.icon != null) {
-                                    Image(visual.icon.asImageBitmap(), contentDescription = visual.label, modifier = Modifier.padding(end = 10.dp))
+                                    Image(visual.icon.asImageBitmap(), contentDescription = visual.label, modifier = Modifier.size(42.dp).padding(end = 10.dp))
                                 } else {
                                     Icon(if (app.isSystem) Icons.Rounded.Android else Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 }
