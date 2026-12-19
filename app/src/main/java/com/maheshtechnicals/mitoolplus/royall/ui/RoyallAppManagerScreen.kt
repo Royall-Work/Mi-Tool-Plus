@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private data class RoyallAppVisual(val label: String, val icon: Bitmap?)
@@ -62,12 +64,15 @@ internal fun RoyallAppManagerScreen(
     var filter by remember { mutableStateOf("All") }
     var selected by remember { mutableStateOf<RoyallRemoteApp?>(null) }
     var visuals by remember { mutableStateOf<Map<String, RoyallAppVisual>>(emptyMap()) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
     var details by remember { mutableStateOf("Loading app details…") }
     var confirmAction by remember { mutableStateOf<Pair<RoyallRemoteApp, String>?>(null) }
 
+    fun cancelCurrent() { onCancel(); activeJob?.cancel(); activeJob = null }
+
     fun run(command: String, success: String) {
         if (busy) return
-        scope.launch {
+        activeJob = scope.launch {
             onBusyChange(true)
             try {
                 val output = execute(command)
@@ -119,9 +124,8 @@ internal fun RoyallAppManagerScreen(
             onBusyChange(true)
             try {
                 if (visuals[app.packageName] == null) {
-                    runCatching { loadVisual(app.packageName) }.getOrNull()?.let { visual ->
-                        visuals = visuals + (app.packageName to RoyallAppVisual(visual.first, visual.second))
-                    }
+                    val visual = try { loadVisual(app.packageName) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+                    visual?.let { visuals = visuals + (app.packageName to RoyallAppVisual(it.first, it.second)) }
                 }
                 val raw = execute("dumpsys package ${app.packageName}")
                 val fields = listOf(
@@ -171,7 +175,7 @@ internal fun RoyallAppManagerScreen(
                     }
                     if (busy) {
                         CircularProgressIndicator(Modifier.padding(start = 12.dp))
-                        TextButton(onClick = onCancel) { Text("Cancel") }
+                        TextButton(onClick = ::cancelCurrent) { Text("Cancel") }
                     }
                     Text("${if (loaded) visible.size else 0} shown", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
                 }
