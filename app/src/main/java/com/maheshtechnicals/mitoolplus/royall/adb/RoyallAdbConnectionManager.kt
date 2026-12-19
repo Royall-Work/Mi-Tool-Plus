@@ -95,9 +95,15 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         require(maxOutputChars in 1024..1_000_000) { "Invalid output buffer size." }
         if (!isConnected()) throw IOException("Connect an ADB device first.")
 
-        val stream: AdbStream = openStream("shell:$command")
+        // Keep the ADB service string short; libadb 3.1.1 has a known buffer limit
+        // for long "shell:<command>" destinations. Send commands through the shell stdin.
+        val stream: AdbStream = openStream("shell:")
         activeCommandStreams.add(stream)
         try {
+            val shellInput = stream.openOutputStream()
+            shellInput.write(command.toByteArray(StandardCharsets.UTF_8))
+            shellInput.write("\\nexit\\n".toByteArray(StandardCharsets.UTF_8))
+            shellInput.flush()
             BufferedReader(InputStreamReader(stream.openInputStream(), StandardCharsets.UTF_8)).use { reader ->
                 val result = StringBuilder()
                 val buffer = CharArray(2048)
