@@ -108,7 +108,7 @@ internal fun RoyallAppManagerScreen(
                     val name = body.substringBefore(' ').trim()
                     if (!name.matches(Regex("[A-Za-z0-9_.]+"))) return@mapNotNull null
                     val code = Regex("versionCode:(\\d+)").find(body)?.groupValues?.get(1) ?: "—"
-                    RoyallRemoteApp(name, !raw.substringBefore("__ROYALL_USER__").contains(value), code)
+                    RoyallRemoteApp(name, raw.substringBefore("__ROYALL_USER__").contains(value), code)
                 }.distinctBy { it.packageName }.sortedBy { it.packageName }
                 apps = parsed
                 loaded = true
