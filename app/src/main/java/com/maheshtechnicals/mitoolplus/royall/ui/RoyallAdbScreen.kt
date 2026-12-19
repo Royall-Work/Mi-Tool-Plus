@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -74,7 +76,7 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.LuminanceSource
 import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.qrcode.QRCodeWriter
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbConnectionManager
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbEndpoint
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbEndpointType
@@ -83,9 +85,10 @@ import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbUsbBridge
 import com.maheshtechnicals.mitoolplus.universal.fastboot.FastbootDevice
 import com.maheshtechnicals.mitoolplus.usb.UsbHub
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.IOException
-import java.util.EnumMap
+import java.security.SecureRandom
 
 private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
@@ -105,7 +108,7 @@ private enum class RoyallMainTab { ADB, FASTBOOT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RoyallAdbScreen(onBack: () -> Unit) {
+fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val manager = remember(context) { RoyallAdbConnectionManager.getInstance(context) }
@@ -117,7 +120,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
     val fastbootMode by UsbHub.modeFlow.collectAsState()
     val fastbootInfo by UsbHub.deviceInfoFlow.collectAsState()
 
-    var mainTab by rememberSaveable { mutableStateOf(RoyallMainTab.ADB) }
+    val mainTab = if (showFastboot) RoyallMainTab.FASTBOOT else RoyallMainTab.ADB
     var adbTab by rememberSaveable { mutableStateOf(0) }
     var fastbootTab by rememberSaveable { mutableStateOf(0) }
 
@@ -127,6 +130,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
     var pairingCode by remember { mutableStateOf("") }
     var legacyPort by rememberSaveable { mutableStateOf("5555") }
     var qrPayload by remember { mutableStateOf("") }
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var qrServiceName by remember { mutableStateOf("") }
     var qrPassword by remember { mutableStateOf("") }
     var pendingQrConnectHost by remember { mutableStateOf("") }
@@ -140,6 +144,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var networkConnected by remember { mutableStateOf(manager.connected()) }
     var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var activeOperation by remember { mutableStateOf<Job?>(null) }
 
     var shellCommand by rememberSaveable { mutableStateOf("getprop ro.product.model") }
     var appSearch by rememberSaveable { mutableStateOf("") }
@@ -232,21 +237,31 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
 
     fun runOperation(message: String, operation: suspend () -> String) {
         if (busy) return
-        scope.launch {
+        activeOperation = scope.launch {
             busy = true
             status = message
             try {
                 status = operation()
                 networkConnected = manager.connected()
             } catch (cancelled: CancellationException) {
+                status = "Operation cancelled."
                 throw cancelled
             } catch (error: Exception) {
                 status = error.message ?: "ADB operation failed."
                 networkConnected = manager.connected()
             } finally {
                 busy = false
+                activeOperation = null
             }
         }
+    }
+
+    fun cancelAdbOperation() {
+        manager.cancelCurrentCommand()
+        activeOperation?.cancel()
+        activeOperation = null
+        busy = false
+        status = "ADB operation cancelled. The authenticated connection remains available."
     }
 
     suspend fun executeAdbCommand(command: String): Pair<String, String> {
@@ -270,36 +285,26 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
         }
     }
 
-    fun useQrPayload(payload: String) {
-        val parsed = parseAdbQrPayload(payload)
-        if (parsed == null) {
-            status = "Invalid QR code. Scan the QR shown under Wireless debugging → Pair device with QR code."
-            return
+    fun generateHostQr() {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        val secureRandom = SecureRandom()
+        fun token(length: Int) = buildString(length) {
+            repeat(length) { append(alphabet[secureRandom.nextInt(alphabet.length)]) }
         }
-        qrPayload = payload
-        qrServiceName = parsed.first
-        qrPassword = parsed.second
+        qrServiceName = "studio-${token(10)}"
+        qrPassword = token(16)
+        qrPayload = "WIFI:T:ADB;S:$qrServiceName;P:$qrPassword;;"
+        val matrix = QRCodeWriter().encode(qrPayload, BarcodeFormat.QR_CODE, 720, 720)
+        qrBitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888).apply {
+            for (y in 0 until 720) for (x in 0 until 720) {
+                setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            }
+        }
         pendingQrConnectHost = ""
         qrPairComplete = false
         qrPairInProgress = false
-        status = "QR credentials read. Searching for the matching pairing service…"
+        status = "QR ready. On the target phone, scan this code from its Wireless debugging pairing screen."
         startDiscovery()
-    }
-
-    val qrCameraLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap == null) {
-            status = "Camera capture cancelled. You can also paste the QR text below."
-        } else {
-            val scanned = decodeWirelessAdbQr(bitmap)
-            if (scanned.isNullOrBlank()) {
-                status = "Could not read a QR code from that photo. Try again closer and keep the code in focus."
-            } else {
-                qrPayload = scanned
-                useQrPayload(scanned)
-            }
-        }
     }
 
     LaunchedEffect(qrPairComplete, pendingQrConnectHost, connectEndpoints.size, busy) {
@@ -492,18 +497,6 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                         }
                     }
                 )
-                TabRow(selectedTabIndex = if (mainTab == RoyallMainTab.ADB) 0 else 1) {
-                    Tab(
-                        selected = mainTab == RoyallMainTab.ADB,
-                        onClick = { mainTab = RoyallMainTab.ADB },
-                        text = { Text("ADB") }
-                    )
-                    Tab(
-                        selected = mainTab == RoyallMainTab.FASTBOOT,
-                        onClick = { mainTab = RoyallMainTab.FASTBOOT },
-                        text = { Text("Fastboot") }
-                    )
-                }
                 if (mainTab == RoyallMainTab.ADB) {
                     TabRow(selectedTabIndex = adbTab) {
                         listOf("Connection", "Apps", "Shell").forEachIndexed { index, title ->
@@ -562,6 +555,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                             pairingCode = pairingCode,
                             legacyPort = legacyPort,
                             qrPayload = qrPayload,
+                            qrBitmap = qrBitmap,
                             busy = busy,
                             pairingEndpoints = pairingEndpoints.toList(),
                             connectEndpoints = connectEndpoints.toList(),
@@ -570,12 +564,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                             onConnectPortChange = { connectPort = it.filter(Char::isDigit).take(5) },
                             onPairingCodeChange = { pairingCode = it.filter(Char::isDigit).take(6) },
                             onLegacyPortChange = { legacyPort = it.filter(Char::isDigit).take(5) },
-                            onQrPayloadChange = { qrPayload = it },
-                            onScanQr = {
-                                status = "Point the camera at the QR shown on the target phone and take a photo."
-                                qrCameraLauncher.launch(null)
-                            },
-                            onUseQrText = { useQrPayload(qrPayload) },
+                            onGenerateQr = ::generateHostQr,
                             onSettings = {
                                 runCatching {
                                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
@@ -601,6 +590,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                             status = status,
                             output = output,
                             busy = busy,
+                            onCancel = ::cancelAdbOperation,
                             onDisconnect = {
                                 runOperation("Disconnecting Wireless ADB…") {
                                     manager.disconnectSession()
@@ -695,9 +685,12 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Button(onClick = ::runShellCommand, enabled = !busy) {
-                                    Icon(Icons.Rounded.Terminal, contentDescription = null)
-                                    Text(" Run command")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = ::runShellCommand, enabled = !busy) {
+                                        Icon(Icons.Rounded.Terminal, contentDescription = null)
+                                        Text(" Run command")
+                                    }
+                                    if (busy) OutlinedButton(onClick = ::cancelAdbOperation) { Text("Cancel") }
                                 }
                                 SelectionContainer {
                                     Text(
@@ -903,6 +896,7 @@ private fun WirelessConnectionCard(
     pairingCode: String,
     legacyPort: String,
     qrPayload: String,
+    qrBitmap: Bitmap?,
     busy: Boolean,
     pairingEndpoints: List<RoyallAdbEndpoint>,
     connectEndpoints: List<RoyallAdbEndpoint>,
@@ -911,9 +905,7 @@ private fun WirelessConnectionCard(
     onConnectPortChange: (String) -> Unit,
     onPairingCodeChange: (String) -> Unit,
     onLegacyPortChange: (String) -> Unit,
-    onQrPayloadChange: (String) -> Unit,
-    onScanQr: () -> Unit,
-    onUseQrText: () -> Unit,
+    onGenerateQr: () -> Unit,
     onSettings: () -> Unit,
     onDiscover: () -> Unit,
     onPair: () -> Unit,
@@ -946,31 +938,35 @@ private fun WirelessConnectionCard(
                 }
             }
 
-            OutlinedButton(
-                onClick = onScanQr,
+            Button(
+                onClick = onGenerateQr,
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null)
-                Text(" Scan target phone's pairing QR")
+                Icon(Icons.Rounded.QrCode2, contentDescription = null)
+                Text(" Show pairing QR on this host")
             }
             Text(
-                "The camera opens outside Royall. Point it at the QR shown by the target phone and capture the code.",
+                "Open Wireless debugging on the target phone and choose Pair device with QR code. Scan the QR displayed here.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            OutlinedTextField(
-                value = qrPayload,
-                onValueChange = onQrPayloadChange,
-                label = { Text("Or paste scanned WIFI:T:ADB QR text") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedButton(
-                onClick = onUseQrText,
-                enabled = qrPayload.isNotBlank() && !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Use pasted QR text") }
+            qrBitmap?.let { bitmap ->
+                Surface(
+                    color = androidx.compose.ui.graphics.Color.White,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp)
+                ) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "ADB wireless pairing QR code",
+                        modifier = Modifier.size(240.dp).padding(8.dp)
+                    )
+                }
+                SelectionContainer {
+                    Text(qrPayload, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                }
+            }
 
             OutlinedTextField(
                 value = host,
@@ -1053,6 +1049,7 @@ private fun StatusCard(
     status: String,
     output: String,
     busy: Boolean,
+    onCancel: () -> Unit,
     onDisconnect: () -> Unit,
     canDisconnect: Boolean
 ) {
@@ -1074,8 +1071,11 @@ private fun StatusCard(
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
                 )
             }
-            OutlinedButton(onClick = onDisconnect, enabled = canDisconnect && !busy) {
-                Text("Disconnect Wireless ADB")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onDisconnect, enabled = canDisconnect && !busy) {
+                    Text("Disconnect Wireless ADB")
+                }
+                if (busy) OutlinedButton(onClick = onCancel) { Text("Cancel operation") }
             }
         }
     }
@@ -1129,50 +1129,3 @@ private fun EndpointRow(
     }
 }
 
-private fun parseAdbQrPayload(payload: String): Pair<String, String>? {
-    val value = payload.trim()
-    if (!value.startsWith("WIFI:") ||
-        !Regex("(?:^|;)T:ADB(?:;|$)").containsMatchIn(value)
-    ) return null
-
-    val service = Regex("(?:^|;)S:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
-    val password = Regex("(?:^|;)P:([^;]*)").find(value)?.groupValues?.getOrNull(1)?.trim()
-    if (service.isNullOrBlank() || password.isNullOrBlank()) return null
-    if (!password.matches(Regex("\\d{6}"))) return null
-    return service to password
-}
-
-private fun decodeWirelessAdbQr(bitmap: Bitmap): String? {
-    return runCatching {
-        val source = BitmapLuminanceSource(bitmap)
-        val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
-            put(DecodeHintType.TRY_HARDER, true)
-            put(DecodeHintType.POSSIBLE_FORMATS, listOf(BarcodeFormat.QR_CODE))
-        }
-        val binary = BinaryBitmap(HybridBinarizer(source))
-        QRCodeReader().decode(binary, hints).text
-    }.getOrNull()
-}
-
-private class BitmapLuminanceSource(bitmap: Bitmap) : LuminanceSource(bitmap.width, bitmap.height) {
-    private val luminances: ByteArray = ByteArray(bitmap.width * bitmap.height).also { output ->
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        for (index in pixels.indices) {
-            val color = pixels[index]
-            val red = (color shr 16) and 0xFF
-            val green = (color shr 8) and 0xFF
-            val blue = color and 0xFF
-            output[index] = ((red + (green * 2) + blue) / 4).toByte()
-        }
-    }
-
-    override fun getRow(y: Int, row: ByteArray?): ByteArray {
-        require(y in 0 until height)
-        val output = row?.takeIf { it.size >= width } ?: ByteArray(width)
-        System.arraycopy(luminances, y * width, output, 0, width)
-        return output
-    }
-
-    override fun getMatrix(): ByteArray = luminances
-}
