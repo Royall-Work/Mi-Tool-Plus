@@ -54,7 +54,8 @@ jobs:
             -PStoreType=PKCS12 \
             -PStorePassword="$KEY_PASSWORD" \
             -PKeyPassword="$KEY_PASSWORD" \
-            -PKeyAlias="$ALIAS"
+            -PKeyAlias="$ALIAS" \
+            -ProyallArm64Only=true
 
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"

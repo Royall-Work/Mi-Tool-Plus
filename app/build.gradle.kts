@@ -36,7 +36,9 @@ android {
         versionName = "2.4.0"
 
         ndk {
-            abiFilters += "arm64-v8a"
+            if (providers.gradleProperty("royallArm64Only").orNull == "true") {
+                abiFilters += "arm64-v8a"
+            }
         }
 
         vectorDrawables {
