@@ -828,6 +828,7 @@ class AdbUsbDevice(
             var streamOpened = false
             var remoteClosed = false
             var received = 0L
+            var pendingSyncBytes = ByteArray(0)
             val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(5_000L)
             try {
                 val service = "sync:\u0000".toByteArray(Charsets.UTF_8)
@@ -898,31 +899,36 @@ class AdbUsbDevice(
                                 AdbConstants.A_OKAY -> Unit
                                 AdbConstants.A_WRTE -> {
                                     if (remoteId == 0) remoteId = pkt.arg0
-                                    val data = ByteBuffer.wrap(pkt.payload).order(ByteOrder.LITTLE_ENDIAN)
-                                    while (data.remaining() >= 8 && !finished) {
-                                        val tagBytes = ByteArray(4).also(data::get)
-                                        val tag = String(tagBytes, Charsets.US_ASCII)
-                                        val value = data.int
+                                    pendingSyncBytes += pkt.payload
+                                    var offset = 0
+                                    while (pendingSyncBytes.size - offset >= 8 && !finished) {
+                                        val tag = String(pendingSyncBytes, offset, 4, Charsets.US_ASCII)
+                                        val value = ByteBuffer.wrap(pendingSyncBytes, offset + 4, 4)
+                                            .order(ByteOrder.LITTLE_ENDIAN).int
                                         when (tag) {
                                             "DATA" -> {
-                                                if (value !in 0..65536 || value > data.remaining()) {
-                                                    throw IOException("Invalid USB ADB sync data frame.")
-                                                }
-                                                val bytes = ByteArray(value).also(data::get)
-                                                sink.write(bytes)
+                                                if (value !in 0..65536) throw IOException("Invalid USB ADB sync data frame.")
+                                                val frameSize = 8 + value
+                                                if (pendingSyncBytes.size - offset < frameSize) break
+                                                sink.write(pendingSyncBytes, offset + 8, value)
                                                 received += value
+                                                offset += frameSize
                                             }
-                                            "DONE" -> finished = true
+                                            "DONE" -> {
+                                                offset += 8
+                                                finished = true
+                                            }
                                             "FAIL" -> {
-                                                if (value !in 0..65536 || value > data.remaining()) {
-                                                    throw IOException("Invalid USB ADB sync failure frame.")
-                                                }
-                                                val message = ByteArray(value).also(data::get)
-                                                throw IOException(String(message, Charsets.UTF_8))
+                                                if (value !in 0..65536) throw IOException("Invalid USB ADB sync failure frame.")
+                                                val frameSize = 8 + value
+                                                if (pendingSyncBytes.size - offset < frameSize) break
+                                                val message = String(pendingSyncBytes, offset + 8, value, Charsets.UTF_8)
+                                                throw IOException(message)
                                             }
                                             else -> throw IOException("Unexpected USB ADB sync response: $tag")
                                         }
                                     }
+                                    if (offset > 0) pendingSyncBytes = pendingSyncBytes.copyOfRange(offset, pendingSyncBytes.size)
                                     sendOkay(localId, remoteId)
                                 }
                                 AdbConstants.A_CLSE -> {
@@ -1001,7 +1007,8 @@ class AdbUsbDevice(
                     throw IOException(if (isCancelled()) "File upload cancelled." else "Target rejected the upload request.")
                 }
 
-                val buffer = ByteArray(64 * 1024)
+                val chunkSize = (negotiatedMaxPayload - 8).coerceIn(1024, 64 * 1024)
+                val buffer = ByteArray(chunkSize)
                 while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
                     val count = source.read(buffer)
                     if (count < 0) break
