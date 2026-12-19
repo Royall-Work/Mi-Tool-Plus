@@ -92,7 +92,7 @@ internal fun RoyallAppManagerScreen(
 
     fun refresh() {
         if (busy) return
-        scope.launch {
+        activeJob = scope.launch {
             onBusyChange(true)
             onStatus("Loading user and system packages…")
             try {
@@ -120,7 +120,7 @@ internal fun RoyallAppManagerScreen(
     fun inspect(app: RoyallRemoteApp) {
         selected = app
         if (busy) return
-        scope.launch {
+        activeJob = scope.launch {
             onBusyChange(true)
             try {
                 if (visuals[app.packageName] == null) {
