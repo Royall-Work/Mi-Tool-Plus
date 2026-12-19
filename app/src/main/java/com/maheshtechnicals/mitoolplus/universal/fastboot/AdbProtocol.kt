@@ -804,6 +804,271 @@ class AdbUsbDevice(
         }
     }
 
+    suspend fun pullFile(
+        remotePath: String,
+        sink: java.io.OutputStream,
+        timeoutMs: Long = 300_000L,
+        isCancelled: () -> Boolean = { false }
+    ): Long = withContext(Dispatchers.IO) {
+        require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
+        if (!isAuthorized) connectHandshake() ?: throw IOException("USB ADB authorization failed.")
+        ioMutex.withLock {
+            if (closed || !isAuthorized) throw IOException("USB ADB device is not connected.")
+            val localId = nextLocalStreamId.getAndIncrement()
+            var remoteId = 0
+            var streamOpened = false
+            var remoteClosed = false
+            var received = 0L
+            val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(5_000L)
+            try {
+                val service = "sync:\u0000".toByteArray(Charsets.UTF_8)
+                if (!sendPacket(AdbMessage.create(AdbConstants.A_OPEN, localId, 0, service), 5000)) {
+                    throw IOException("Failed to open USB ADB sync service.")
+                }
+                while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+                    when (val outcome = readPacketOutcome(1500)) {
+                        is ReadOutcome.Timeout -> continue
+                        is ReadOutcome.IoError -> throw IOException("USB ADB connection was lost while opening sync.")
+                        is ReadOutcome.Packet -> {
+                            val pkt = outcome.message
+                            if (pkt.arg1 != localId) continue
+                            when (pkt.command) {
+                                AdbConstants.A_OKAY -> {
+                                    remoteId = pkt.arg0
+                                    streamOpened = true
+                                    break
+                                }
+                                AdbConstants.A_CLSE -> throw IOException("Target rejected the ADB sync service.")
+                            }
+                        }
+                    }
+                }
+                if (isCancelled()) throw IOException("File download cancelled.")
+                if (!streamOpened) throw IOException("Timed out opening USB ADB sync service.")
+
+                val pathBytes = remotePath.toByteArray(Charsets.UTF_8)
+                val request = ByteBuffer.allocate(8 + pathBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+                    .put("RECV".toByteArray(Charsets.US_ASCII))
+                    .putInt(pathBytes.size)
+                    .put(pathBytes)
+                    .array()
+                if (!sendPacket(AdbMessage.create(AdbConstants.A_WRTE, localId, remoteId, request), 5000)) {
+                    throw IOException("Failed to request the remote file.")
+                }
+
+                var requestAcknowledged = false
+                while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+                    when (val outcome = readPacketOutcome(1500)) {
+                        is ReadOutcome.Timeout -> continue
+                        is ReadOutcome.IoError -> throw IOException("USB ADB connection was lost during file download.")
+                        is ReadOutcome.Packet -> {
+                            val pkt = outcome.message
+                            if (pkt.arg1 != localId) continue
+                            when (pkt.command) {
+                                AdbConstants.A_OKAY -> {
+                                    requestAcknowledged = true
+                                    break
+                                }
+                                AdbConstants.A_CLSE -> throw IOException("Target rejected the remote file request.")
+                            }
+                        }
+                    }
+                }
+                if (isCancelled()) throw IOException("File download cancelled.")
+                if (!requestAcknowledged) throw IOException("Timed out requesting the remote file.")
+
+                var finished = false
+                while (System.currentTimeMillis() < deadline && !closed && !isCancelled() && !finished) {
+                    when (val outcome = readPacketOutcome(1500)) {
+                        is ReadOutcome.Timeout -> continue
+                        is ReadOutcome.IoError -> throw IOException("USB ADB connection was lost during file download.")
+                        is ReadOutcome.Packet -> {
+                            val pkt = outcome.message
+                            if (pkt.arg1 != localId) continue
+                            when (pkt.command) {
+                                AdbConstants.A_OKAY -> Unit
+                                AdbConstants.A_WRTE -> {
+                                    if (remoteId == 0) remoteId = pkt.arg0
+                                    val data = ByteBuffer.wrap(pkt.payload).order(ByteOrder.LITTLE_ENDIAN)
+                                    while (data.remaining() >= 8 && !finished) {
+                                        val tagBytes = ByteArray(4).also(data::get)
+                                        val tag = String(tagBytes, Charsets.US_ASCII)
+                                        val value = data.int
+                                        when (tag) {
+                                            "DATA" -> {
+                                                if (value !in 0..65536 || value > data.remaining()) {
+                                                    throw IOException("Invalid USB ADB sync data frame.")
+                                                }
+                                                val bytes = ByteArray(value).also(data::get)
+                                                sink.write(bytes)
+                                                received += value
+                                            }
+                                            "DONE" -> finished = true
+                                            "FAIL" -> {
+                                                if (value !in 0..65536 || value > data.remaining()) {
+                                                    throw IOException("Invalid USB ADB sync failure frame.")
+                                                }
+                                                val message = ByteArray(value).also(data::get)
+                                                throw IOException(String(message, Charsets.UTF_8))
+                                            }
+                                            else -> throw IOException("Unexpected USB ADB sync response: $tag")
+                                        }
+                                    }
+                                    sendOkay(localId, remoteId)
+                                }
+                                AdbConstants.A_CLSE -> {
+                                    remoteClosed = true
+                                    finished = true
+                                }
+                            }
+                        }
+                    }
+                }
+                if (isCancelled()) throw IOException("File download cancelled.")
+                if (!finished) throw IOException("USB ADB file download timed out.")
+                sink.flush()
+                received
+            } finally {
+                if (streamOpened && !remoteClosed && !closed) sendClose(localId, remoteId)
+            }
+        }
+    }
+
+    suspend fun pushFile(
+        source: java.io.InputStream,
+        remotePath: String,
+        mode: Int = 420,
+        timeoutMs: Long = 300_000L,
+        isCancelled: () -> Boolean = { false }
+    ): Long = withContext(Dispatchers.IO) {
+        require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
+        if (!isAuthorized) connectHandshake() ?: throw IOException("USB ADB authorization failed.")
+        ioMutex.withLock {
+            if (closed || !isAuthorized) throw IOException("USB ADB device is not connected.")
+            val localId = nextLocalStreamId.getAndIncrement()
+            var remoteId = 0
+            var streamOpened = false
+            var remoteClosed = false
+            var sent = 0L
+            val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(5_000L)
+            fun waitForAck(): Boolean {
+                while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+                    when (val outcome = readPacketOutcome(1500)) {
+                        is ReadOutcome.Timeout -> continue
+                        is ReadOutcome.IoError -> return false
+                        is ReadOutcome.Packet -> {
+                            val pkt = outcome.message
+                            if (pkt.arg1 != localId) continue
+                            when (pkt.command) {
+                                AdbConstants.A_OKAY -> {
+                                    if (remoteId == 0) remoteId = pkt.arg0
+                                    return true
+                                }
+                                AdbConstants.A_CLSE -> {
+                                    remoteClosed = true
+                                    return false
+                                }
+                            }
+                        }
+                    }
+                }
+                return false
+            }
+            try {
+                val service = "sync:\u0000".toByteArray(Charsets.UTF_8)
+                if (!sendPacket(AdbMessage.create(AdbConstants.A_OPEN, localId, 0, service), 5000)) {
+                    throw IOException("Failed to open USB ADB sync service.")
+                }
+                if (!waitForAck()) throw IOException(if (isCancelled()) "File upload cancelled." else "Target did not open ADB sync.")
+                streamOpened = true
+
+                val destination = "$remotePath,$mode".toByteArray(Charsets.UTF_8)
+                val sendRequest = ByteBuffer.allocate(8 + destination.size).order(ByteOrder.LITTLE_ENDIAN)
+                    .put("SEND".toByteArray(Charsets.US_ASCII))
+                    .putInt(destination.size)
+                    .put(destination)
+                    .array()
+                if (!sendPacket(AdbMessage.create(AdbConstants.A_WRTE, localId, remoteId, sendRequest), 5000) || !waitForAck()) {
+                    throw IOException(if (isCancelled()) "File upload cancelled." else "Target rejected the upload request.")
+                }
+
+                val buffer = ByteArray(64 * 1024)
+                while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    val frame = ByteBuffer.allocate(8 + count).order(ByteOrder.LITTLE_ENDIAN)
+                        .put("DATA".toByteArray(Charsets.US_ASCII))
+                        .putInt(count)
+                        .put(buffer, 0, count)
+                        .array()
+                    if (!sendPacket(AdbMessage.create(AdbConstants.A_WRTE, localId, remoteId, frame), 10_000)) {
+                        throw IOException("USB ADB file upload write failed.")
+                    }
+                    if (!waitForAck()) throw IOException(if (isCancelled()) "File upload cancelled." else "Timed out waiting for upload acknowledgement.")
+                    sent += count
+                }
+                if (isCancelled()) throw IOException("File upload cancelled.")
+                if (System.currentTimeMillis() >= deadline) throw IOException("USB ADB file upload timed out.")
+
+                val doneFrame = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    .put("DONE".toByteArray(Charsets.US_ASCII))
+                    .putInt((System.currentTimeMillis() / 1000L).toInt())
+                    .array()
+                if (!sendPacket(AdbMessage.create(AdbConstants.A_WRTE, localId, remoteId, doneFrame), 5000) || !waitForAck()) {
+                    throw IOException("Target did not acknowledge the completed file upload.")
+                }
+
+                var accepted = false
+                while (System.currentTimeMillis() < deadline && !closed && !isCancelled()) {
+                    when (val outcome = readPacketOutcome(1500)) {
+                        is ReadOutcome.Timeout -> continue
+                        is ReadOutcome.IoError -> throw IOException("USB ADB connection was lost finalizing the upload.")
+                        is ReadOutcome.Packet -> {
+                            val pkt = outcome.message
+                            if (pkt.arg1 != localId) continue
+                            when (pkt.command) {
+                                AdbConstants.A_OKAY -> Unit
+                                AdbConstants.A_WRTE -> {
+                                    if (remoteId == 0) remoteId = pkt.arg0
+                                    val data = ByteBuffer.wrap(pkt.payload).order(ByteOrder.LITTLE_ENDIAN)
+                                    if (data.remaining() < 8) throw IOException("Invalid USB ADB upload result.")
+                                    val tag = String(ByteArray(4).also(data::get), Charsets.US_ASCII)
+                                    val length = data.int
+                                    when (tag) {
+                                        "OKAY" -> {
+                                            if (length != 0) throw IOException("Invalid USB ADB upload confirmation.")
+                                            accepted = true
+                                        }
+                                        "FAIL" -> {
+                                            if (length !in 0..65536 || length > data.remaining()) {
+                                                throw IOException("Invalid USB ADB upload error.")
+                                            }
+                                            val message = ByteArray(length).also(data::get)
+                                            throw IOException(String(message, Charsets.UTF_8))
+                                        }
+                                        else -> throw IOException("Unexpected USB ADB upload result: $tag")
+                                    }
+                                    sendOkay(localId, remoteId)
+                                    if (accepted) break
+                                }
+                                AdbConstants.A_CLSE -> {
+                                    remoteClosed = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+                if (isCancelled()) throw IOException("File upload cancelled.")
+                if (!accepted) throw IOException("USB ADB file upload did not complete.")
+                sent
+            } finally {
+                if (streamOpened && !remoteClosed && !closed) sendClose(localId, remoteId)
+            }
+        }
+    }
+
     /**
      * Executes AOSP ADB Sideload (`sideload-host:<size>:<block_size>` with fallback to legacy
      * `sideload:<size>`) over an active Recovery Sideload USB connection.
