@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
@@ -44,6 +45,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -121,7 +124,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     val fastbootMode by UsbHub.modeFlow.collectAsState()
     val fastbootInfo by UsbHub.deviceInfoFlow.collectAsState()
 
-    val mainTab = if (showFastboot) RoyallMainTab.FASTBOOT else RoyallMainTab.ADB
+    var mainTab by rememberSaveable { mutableStateOf(if (showFastboot) RoyallMainTab.FASTBOOT else RoyallMainTab.ADB) }
     var adbTab by rememberSaveable { mutableStateOf(0) }
     var fastbootTab by rememberSaveable { mutableStateOf(0) }
 
@@ -171,7 +174,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
 
                 if (endpoint.type == RoyallAdbEndpointType.PAIRING &&
                     qrServiceName.isNotBlank() &&
-                    endpoint.serviceName == qrServiceName &&
+                    endpoint.serviceName.trim().equals(qrServiceName.trim(), ignoreCase = true) &&
                     !qrPairInProgress
                 ) {
                     val address = endpoint.host
@@ -287,13 +290,10 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     }
 
     fun generateHostQr() {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
         val secureRandom = SecureRandom()
-        fun token(length: Int) = buildString(length) {
-            repeat(length) { append(alphabet[secureRandom.nextInt(alphabet.length)]) }
-        }
-        qrServiceName = "studio-${token(10)}"
-        qrPassword = token(16)
+        val session = secureRandom.nextInt().toUInt().toString(16).padStart(8, '0')
+        qrServiceName = "royall_$session"
+        qrPassword = (100000 + secureRandom.nextInt(900000)).toString()
         qrPayload = "WIFI:T:ADB;S:$qrServiceName;P:$qrPassword;;"
         val matrix = QRCodeWriter().encode(qrPayload, BarcodeFormat.QR_CODE, 720, 720)
         qrBitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888).apply {
@@ -519,6 +519,22 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                         }
                     }
                 }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = mainTab == RoyallMainTab.ADB,
+                    onClick = { mainTab = RoyallMainTab.ADB },
+                    icon = { Icon(Icons.Rounded.Devices, contentDescription = null) },
+                    label = { Text("ADB") }
+                )
+                NavigationBarItem(
+                    selected = mainTab == RoyallMainTab.FASTBOOT,
+                    onClick = { mainTab = RoyallMainTab.FASTBOOT },
+                    icon = { Icon(Icons.Rounded.FlashOn, contentDescription = null) },
+                    label = { Text("Fastboot") }
+                )
             }
         }
     ) { insets ->
