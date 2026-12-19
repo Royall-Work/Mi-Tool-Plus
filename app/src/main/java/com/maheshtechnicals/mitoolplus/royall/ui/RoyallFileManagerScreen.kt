@@ -136,7 +136,7 @@ internal fun RoyallFileManagerScreen(
         val file = pendingDownload
         pendingDownload = null
         if (uri != null && file != null) {
-            scope.launch {
+            activeJob = scope.launch {
                 onBusyChange(true)
                 try {
                     val output = context.contentResolver.openOutputStream(uri)
@@ -154,7 +154,7 @@ internal fun RoyallFileManagerScreen(
 
     fun perform(command: String, success: String, refreshAfter: Boolean = true) {
         if (busy) return
-        scope.launch {
+        activeJob = scope.launch {
             onBusyChange(true)
             try {
                 val output = execute(command)
@@ -181,7 +181,7 @@ internal fun RoyallFileManagerScreen(
         val clean = target.trim().ifBlank { "/sdcard" }.let {
             if (it.startsWith("/")) it else "/$it"
         }.replace(Regex("/+"), "/").let { if (it.length > 1) it.trimEnd('/') else it }
-        scope.launch {
+        activeJob = scope.launch {
             onBusyChange(true)
             try {
                 val output = execute("ls -la ${remoteQuote(clean)} 2>&1")
@@ -208,7 +208,7 @@ internal fun RoyallFileManagerScreen(
             return
         }
         selected = file
-        scope.launch {
+        activeJob = scope.launch {
             onBusyChange(true)
             try {
                 fileText = execute("head -c 24000 ${remoteQuote(file.path)} 2>&1")
