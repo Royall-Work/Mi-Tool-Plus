@@ -107,6 +107,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import java.io.IOException
 import java.security.SecureRandom
 
@@ -175,17 +176,25 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
     val adbDeviceConnected = usbAdbAuthorized || networkConnected
 
     LaunchedEffect(usbAdb?.isConnected, usbAdb?.isAuthorized) {
-        when {
-            usbAdbAuthorized -> {
-                commandEngine.recordEvent("USB ADB connected", true, usbAdb?.productName.orEmpty().ifBlank { "Authorized device" })
-                runCatching { RoyallAdbSessionService.start(context) }
+        if (usbAdbAuthorized) {
+            runCatching { RoyallAdbSessionService.start(context) }
+        }
+    }
+
+    LaunchedEffect(commandEngine) {
+        var previousAuthorized = RoyallAdbUsbBridge.deviceFlow.value
+            ?.let { it.isConnected && it.isAuthorized } == true
+        RoyallAdbUsbBridge.deviceFlow.collect { device ->
+            val authorized = device?.let { it.isConnected && it.isAuthorized } == true
+            when {
+                authorized && !previousAuthorized ->
+                    commandEngine.recordEvent("USB ADB connected", true, device?.productName.orEmpty().ifBlank { "Authorized device" })
+                device?.isConnected == true && !device.isAuthorized ->
+                    commandEngine.recordEvent("USB authorization pending", false, "Approve the USB debugging prompt on the target device.")
+                !authorized && previousAuthorized ->
+                    commandEngine.recordEvent("USB ADB disconnected", false, "The USB device is no longer available.")
             }
-            usbAdb?.isConnected == true -> {
-                commandEngine.recordEvent("USB authorization pending", false, "Approve the USB debugging prompt on the target device.")
-            }
-            usbAdb != null -> {
-                commandEngine.recordEvent("USB ADB disconnected", false, "The USB device is no longer available.")
-            }
+            previousAuthorized = authorized
         }
     }
 
