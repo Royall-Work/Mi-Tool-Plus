@@ -1,5 +1,9 @@
 package com.maheshtechnicals.mitoolplus.royall.ui
 
+import android.content.Context
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -79,8 +84,12 @@ internal fun RoyallFileManagerScreen(
     busy: Boolean,
     execute: suspend (String) -> String,
     onBusyChange: (Boolean) -> Unit,
-    onStatus: (String) -> Unit
+    onStatus: (String) -> Unit,
+    canTransfer: Boolean,
+    pull: suspend (String, java.io.OutputStream) -> Long,
+    push: suspend (java.io.InputStream, String) -> Long
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var path by remember { mutableStateOf("/sdcard") }
     var pathInput by remember { mutableStateOf("/sdcard") }
@@ -93,6 +102,49 @@ internal fun RoyallFileManagerScreen(
     var fileText by remember { mutableStateOf("") }
     var clipboardPath by remember { mutableStateOf<String?>(null) }
     var moveClipboard by remember { mutableStateOf(false) }
+    var pendingDownload by remember { mutableStateOf<RoyallRemoteFile?>(null) }
+
+    val uploadLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                onBusyChange(true)
+                try {
+                    val displayName = queryDisplayName(context, uri)
+                    val target = path.trimEnd('/') + "/" + displayName
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Could not open the selected local file.")
+                    val count = input.use { push(it, target) }
+                    onStatus("Uploaded $displayName · $count bytes")
+                    val listing = execute("ls -la ${remoteQuote(path)} 2>&1")
+                    files = parseRemoteListing(listing, path)
+                } catch (error: Exception) {
+                    onStatus(error.message ?: "Upload failed.")
+                } finally {
+                    onBusyChange(false)
+                }
+            }
+        }
+    }
+
+    val downloadLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val file = pendingDownload
+        pendingDownload = null
+        if (uri != null && file != null) {
+            scope.launch {
+                onBusyChange(true)
+                try {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the download destination.")
+                    val count = output.use { pull(file.path, it) }
+                    onStatus("Downloaded ${file.name} · $count bytes")
+                } catch (error: Exception) {
+                    onStatus(error.message ?: "Download failed.")
+                } finally {
+                    onBusyChange(false)
+                }
+            }
+        }
+    }
 
     fun perform(command: String, success: String, refreshAfter: Boolean = true) {
         if (busy) return
@@ -192,6 +244,9 @@ internal fun RoyallFileManagerScreen(
                 }
                 OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Filter files") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }, enabled = !busy && canTransfer) {
+                        Text("Upload")
+                    }
                     OutlinedButton(onClick = { nameInput = ""; dialog = "mkdir" }, enabled = !busy) {
                         Icon(Icons.Rounded.CreateNewFolder, contentDescription = null)
                         Text(" New folder")
@@ -203,6 +258,9 @@ internal fun RoyallFileManagerScreen(
                 }
                 if (clipboardPath != null) {
                     Text("Clipboard: ${clipboardPath?.substringAfterLast('/')} · ${if (moveClipboard) "move" else "copy"}", style = MaterialTheme.typography.labelSmall)
+                }
+                if (!canTransfer) {
+                    Text("Upload/download require a wireless ADB connection. Browse and manage files over USB or Wi-Fi.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -229,6 +287,9 @@ internal fun RoyallFileManagerScreen(
                                 TextButton(onClick = { selected = file; nameInput = file.name; dialog = "rename" }, enabled = !busy) {
                                     Icon(Icons.Rounded.Edit, contentDescription = null)
                                     Text("Rename")
+                                }
+                                TextButton(onClick = { pendingDownload = file; downloadLauncher.launch(file.name) }, enabled = !busy && canTransfer && !file.directory) {
+                                    Text("Download")
                                 }
                                 TextButton(onClick = { selected = file; dialog = "delete" }, enabled = !busy) {
                                     Icon(Icons.Rounded.Delete, contentDescription = null)
@@ -308,4 +369,12 @@ internal fun RoyallFileManagerScreen(
             confirmButton = { TextButton(onClick = { dialog = ""; selected = null }) { Text("Close") } }
         )
     }
+}
+
+private fun queryDisplayName(context: Context, uri: android.net.Uri): String {
+    val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+    return cursor?.use {
+        val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (index >= 0 && it.moveToFirst()) it.getString(index) else null
+    }?.takeIf { it.isNotBlank() }?.replace("/", "_") ?: "upload.bin"
 }
