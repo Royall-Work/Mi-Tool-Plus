@@ -43,7 +43,8 @@ import kotlinx.coroutines.launch
 private data class RoyallRemoteApp(
     val packageName: String,
     val isSystem: Boolean,
-    val versionCode: String
+    val versionCode: String,
+    val isDisabled: Boolean = false
 )
 
 @Composable
@@ -98,25 +99,35 @@ internal fun RoyallAppManagerScreen(
                 val raw = execute(
                     "pm list packages -s --show-versioncode 2>/dev/null; " +
                         "printf '\\n__ROYALL_USER__\\n'; " +
-                        "pm list packages -3 --show-versioncode 2>/dev/null"
+                        "pm list packages -3 --show-versioncode 2>/dev/null; " +
+                        "printf '\\n__ROYALL_DISABLED__\\n'; " +
+                        "pm list packages -d --show-versioncode 2>/dev/null"
                 )
-                var systemSection = true
-                val parsed = raw.lineSequence().mapNotNull { line ->
+                var section = "SYSTEM"
+                val parsedByName = linkedMapOf<String, RoyallRemoteApp>()
+                raw.lineSequence().forEach { line ->
                     val value = line.trim()
-                    if (value == "__ROYALL_USER__") {
-                        systemSection = false
-                        return@mapNotNull null
+                    when (value) {
+                        "__ROYALL_USER__" -> { section = "USER"; return@forEach }
+                        "__ROYALL_DISABLED__" -> { section = "DISABLED"; return@forEach }
                     }
-                    if (!value.startsWith("package:")) return@mapNotNull null
+                    if (!value.startsWith("package:")) return@forEach
                     val body = value.removePrefix("package:")
                     val name = body.substringBefore(' ').trim()
-                    if (!name.matches(Regex("[A-Za-z0-9_.]+"))) return@mapNotNull null
+                    if (!name.matches(Regex("[A-Za-z0-9_.]+"))) return@forEach
                     val code = Regex("versionCode:(\\d+)").find(body)?.groupValues?.get(1) ?: "—"
-                    RoyallRemoteApp(name, systemSection, code)
-                }.distinctBy { it.packageName }.sortedBy { it.packageName }.toList()
+                    val previous = parsedByName[name]
+                    parsedByName[name] = RoyallRemoteApp(
+                        packageName = name,
+                        isSystem = previous?.isSystem ?: (section != "USER"),
+                        versionCode = code.takeIf { it != "—" } ?: previous?.versionCode ?: "—",
+                        isDisabled = previous?.isDisabled == true || section == "DISABLED"
+                    )
+                }
+                val parsed = parsedByName.values.sortedBy { it.packageName }
                 apps = parsed
                 loaded = true
-                onStatus("Loaded ${parsed.size} system and user packages.")
+                onStatus("Loaded ${parsed.size} packages · ${parsed.count { !it.isSystem }} user · ${parsed.count { it.isDisabled }} disabled.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -172,8 +183,13 @@ internal fun RoyallAppManagerScreen(
     }
 
     val visible = apps.filter { app ->
-        (filter == "All" || (filter == "System" && app.isSystem) || (filter == "User" && !app.isSystem)) &&
-            (app.packageName.contains(search, true))
+        val categoryMatch = when (filter) {
+            "System" -> app.isSystem
+            "User" -> !app.isSystem
+            "Disabled" -> app.isDisabled
+            else -> true
+        }
+        categoryMatch && app.packageName.contains(search, true)
     }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -183,7 +199,7 @@ internal fun RoyallAppManagerScreen(
                     Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color(0xFF60A5FA))
                     Text("  Target App Manager", style = MaterialTheme.typography.titleMedium)
                 }
-                Text("Lists packages quickly. Labels and icons are resolved one visible row at a time instead of downloading every installed APK up front.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Manage installed apps and system packages. Inventory is loaded once, while detailed package data is fetched only when requested.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = ::refresh, enabled = !busy) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null)
@@ -193,11 +209,11 @@ internal fun RoyallAppManagerScreen(
                         CircularProgressIndicator(Modifier.padding(start = 12.dp))
                         TextButton(onClick = ::cancelCurrent) { Text("Cancel") }
                     }
-                    Text("${if (loaded) visible.size else 0} shown", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                    Text("${if (loaded) visible.size else 0} shown · ${apps.size} total", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
                 }
                 OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search package") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("All", "User", "System").forEach { option ->
+                    listOf("All", "User", "System", "Disabled").forEach { option ->
                         FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option) })
                     }
                 }
@@ -220,13 +236,22 @@ internal fun RoyallAppManagerScreen(
                                 )
                                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                     Text(app.packageName, style = MaterialTheme.typography.bodyMedium)
-                                    Text("${app.packageName} · ${if (app.isSystem) "System" else "User"} · version code ${app.versionCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${if (app.isDisabled) "Disabled" else if (app.isSystem) "System" else "User"} · version code ${app.versionCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(onClick = { inspect(app) }, enabled = !busy) { Text("Details") }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { run("monkey -p ${app.packageName} 1", "Launch requested.") }, enabled = !busy) { Text("Launch") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                TextButton(onClick = { run("monkey -p ${app.packageName} 1", "Launch requested.") }, enabled = !busy && !app.isDisabled) { Text("Launch") }
                                 TextButton(onClick = { run("am force-stop ${app.packageName}", "App force-stopped.") }, enabled = !busy) { Text("Force stop") }
+                                TextButton(
+                                    onClick = {
+                                        if (app.isDisabled) run("pm enable ${app.packageName} && echo __ROYALL_ENABLED__", "Package enabled.")
+                                        else confirmAction = app to "disable"
+                                    },
+                                    enabled = !busy
+                                ) { Text(if (app.isDisabled) "Enable" else "Disable") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 TextButton(onClick = { confirmAction = app to "uninstall" }, enabled = !busy) { Text("Uninstall") }
                                 TextButton(onClick = { confirmAction = app to "clear" }, enabled = !busy) { Text("Clear data") }
                             }
@@ -248,12 +273,22 @@ internal fun RoyallAppManagerScreen(
     confirmAction?.let { (app, action) ->
         AlertDialog(
             onDismissRequest = { confirmAction = null },
-            title = { Text(if (action == "uninstall") "Uninstall app?" else "Clear app data?") },
-            text = { Text(if (action == "uninstall") "Remove ${app.packageName} for the current Android user?" else "Delete the app's data for ${app.packageName}? This cannot be undone.") },
+            title = { Text(when (action) { "uninstall" -> "Uninstall app?"; "disable" -> "Disable app?"; else -> "Clear app data?" }) },
+            text = {
+                Text(when (action) {
+                    "uninstall" -> "Remove ${app.packageName} for the current Android user?"
+                    "disable" -> "Disable ${app.packageName} for the current Android user. Android may rely on some system packages."
+                    else -> "Delete the app's data for ${app.packageName}? This cannot be undone."
+                })
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmAction = null
-                    val cmd = if (action == "uninstall") "pm uninstall --user 0 ${app.packageName}" else "pm clear ${app.packageName}"
+                    val cmd = when (action) {
+                        "uninstall" -> "pm uninstall --user 0 ${app.packageName}"
+                        "disable" -> "pm disable-user --user 0 ${app.packageName} && echo __ROYALL_DISABLED__"
+                        else -> "pm clear ${app.packageName}"
+                    }
                     run(cmd, "Action completed.")
                 }) { Text("Confirm") }
             },
