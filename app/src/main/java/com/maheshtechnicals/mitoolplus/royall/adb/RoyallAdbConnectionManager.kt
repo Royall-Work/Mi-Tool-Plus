@@ -47,6 +47,7 @@ import javax.security.auth.x500.X500Principal
 class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbConnectionManager() {
 
     private val identity = RoyallAdbIdentity.load(context.applicationContext)
+    @Volatile private var activeShellStream: AdbStream? = null
 
     init {
         setApi(Build.VERSION.SDK_INT)
@@ -65,7 +66,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         withContext(Dispatchers.IO) {
             val cleanHost = validateHost(host)
             require(pairingPort in 1..65535) { "Enter a valid pairing port." }
-            require(pairingCode.matches(Regex("\\d{6}"))) { "ADB Wireless Debugging requires the six-digit pairing code." }
+            require(pairingCode.length in 6..64 && pairingCode.none { it.isWhitespace() || it == ';' }) { "Enter the pairing code or QR secret supplied by the pairing host." }
 
             disconnectQuietly()
             val paired = superPair(cleanHost, pairingPort, pairingCode)
@@ -91,6 +92,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         if (!isConnected()) throw IOException("Connect an ADB device first.")
 
         val stream: AdbStream = openStream("shell:$command")
+        activeShellStream = stream
         try {
             BufferedReader(InputStreamReader(stream.openInputStream(), StandardCharsets.UTF_8)).use { reader ->
                 val result = StringBuilder()
@@ -107,8 +109,16 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
                 result.toString().trim().ifBlank { "(no output)" }
             }
         } finally {
+            if (activeShellStream === stream) activeShellStream = null
             runCatching { stream.close() }
         }
+    }
+
+    /** Cancels the current shell request without disconnecting the authenticated ADB session. */
+    fun cancelCurrentCommand() {
+        val stream = activeShellStream
+        activeShellStream = null
+        runCatching { stream?.close() }
     }
 
     suspend fun disconnectSession() = withContext(Dispatchers.IO) {
