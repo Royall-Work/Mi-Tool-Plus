@@ -933,7 +933,7 @@ class AdbUsbDevice(
                                 }
                                 AdbConstants.A_CLSE -> {
                                     remoteClosed = true
-                                    finished = true
+                                    break
                                 }
                             }
                         }
