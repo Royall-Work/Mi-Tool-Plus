@@ -1,5 +1,9 @@
 package com.maheshtechnicals.mitoolplus.royall.ui
 
+import android.content.Context
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,11 +38,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.UUID
+
+private fun appRemoteQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+private fun appDocumentName(context: Context, uri: android.net.Uri): String {
+    val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+    return cursor?.use {
+        val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (index >= 0 && it.moveToFirst()) it.getString(index) else null
+    }?.takeIf { it.isNotBlank() } ?: "install.apk"
+}
 
 private data class RoyallRemoteApp(
     val packageName: String,
@@ -54,8 +70,11 @@ internal fun RoyallAppManagerScreen(
     onBusyChange: (Boolean) -> Unit,
     onStatus: (String) -> Unit,
     onCancel: () -> Unit,
+    push: suspend (java.io.InputStream, String) -> Long,
+    pull: suspend (String, java.io.OutputStream) -> Long,
     operationScope: CoroutineScope
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = operationScope
     var apps by remember { mutableStateOf<List<RoyallRemoteApp>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
@@ -63,7 +82,64 @@ internal fun RoyallAppManagerScreen(
     var filter by remember { mutableStateOf("All") }
     var selected by remember { mutableStateOf<RoyallRemoteApp?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
+    var pendingExport by remember { mutableStateOf<RoyallRemoteApp?>(null) }
     var details by remember { mutableStateOf("Loading app details…") }
+
+    val installLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            activeJob = scope.launch {
+                onBusyChange(true)
+                var remoteTemp = ""
+                try {
+                    val fileName = appDocumentName(context, uri)
+                    if (!fileName.endsWith(".apk", ignoreCase = true)) {
+                        throw IllegalArgumentException("Select a single APK file. Split APK sets are not supported by this installer yet.")
+                    }
+                    remoteTemp = "/data/local/tmp/royall_install_" + UUID.randomUUID().toString().replace("-", "") + ".apk"
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Could not open the selected APK.")
+                    val uploaded = input.use { push(it, remoteTemp) }
+                    onStatus("Uploaded installer · $uploaded bytes. Installing…")
+                    val result = execute("pm install -r ${appRemoteQuote(remoteTemp)}")
+                    if (!result.contains("Success", true)) throw IllegalStateException(result.ifBlank { "Android Package Manager did not confirm installation." })
+                    onStatus("APK installed successfully. Refresh the package list to see it.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    onStatus(error.message ?: "APK installation failed.")
+                } finally {
+                    if (remoteTemp.isNotBlank()) runCatching { execute("rm -f ${appRemoteQuote(remoteTemp)}") }
+                    onBusyChange(false)
+                }
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri ->
+        val app = pendingExport
+        pendingExport = null
+        if (uri != null && app != null) {
+            activeJob = scope.launch {
+                onBusyChange(true)
+                try {
+                    val rawPath = execute("pm path ${app.packageName}")
+                    val remotePath = rawPath.lineSequence().firstOrNull { it.startsWith("package:") }
+                        ?.removePrefix("package:")?.trim()
+                        ?: throw IllegalStateException("Android did not expose an APK path for this package.")
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the selected export destination.")
+                    val count = output.use { pull(remotePath, it) }
+                    onStatus("Exported ${app.packageName} · $count bytes")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    onStatus(error.message ?: "APK export failed.")
+                } finally {
+                    onBusyChange(false)
+                }
+            }
+        }
+    }
     var confirmAction by remember { mutableStateOf<Pair<RoyallRemoteApp, String>?>(null) }
 
     fun cancelCurrent() { onCancel(); activeJob?.cancel(); activeJob = null }
@@ -200,10 +276,13 @@ internal fun RoyallAppManagerScreen(
                     Text("  Target App Manager", style = MaterialTheme.typography.titleMedium)
                 }
                 Text("Manage installed apps and system packages. Inventory is loaded once, while detailed package data is fetched only when requested.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = ::refresh, enabled = !busy) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null)
                         Text(" Refresh")
+                    }
+                    OutlinedButton(onClick = { installLauncher.launch(arrayOf("application/vnd.android.package-archive")) }, enabled = !busy) {
+                        Text("Install APK")
                     }
                     if (busy) {
                         CircularProgressIndicator(Modifier.padding(start = 12.dp))
@@ -252,6 +331,10 @@ internal fun RoyallAppManagerScreen(
                                 ) { Text(if (app.isDisabled) "Enable" else "Disable") }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                TextButton(
+                                    onClick = { pendingExport = app; exportLauncher.launch("${app.packageName}.apk") },
+                                    enabled = !busy
+                                ) { Text("Export APK") }
                                 TextButton(onClick = { confirmAction = app to "uninstall" }, enabled = !busy) { Text("Uninstall") }
                                 TextButton(onClick = { confirmAction = app to "clear" }, enabled = !busy) { Text("Clear data") }
                             }
