@@ -118,6 +118,8 @@ internal fun RoyallFileManagerScreen(
                 try {
                     val displayName = queryDisplayName(context, uri)
                     val target = path.trimEnd('/') + "/" + displayName
+                    val exists = execute("if [ -e ${remoteQuote(target)} ]; then echo EXISTS; else echo MISSING; fi")
+                    if (exists.contains("EXISTS")) throw IllegalStateException("A file with that name already exists on the target.")
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("Could not open the selected local file.")
                     val count = input.use { push(it, target) }
@@ -289,7 +291,7 @@ internal fun RoyallFileManagerScreen(
                                 Icon(if (file.directory) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                     Text(file.name, style = MaterialTheme.typography.bodyMedium)
-                                    Text(if (file.directory) "Folder · ${file.permissions}" else "${file.size} bytes · ${file.permissions}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(if (file.directory) "Folder · ${file.permissions}" else "${file.size} bytes · ${file.permissions} · ${file.modified}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(onClick = { openFile(file) }, enabled = !busy) { Text(if (file.directory) "Open" else "View") }
                             }
@@ -338,7 +340,10 @@ internal fun RoyallFileManagerScreen(
                     val item = selected
                     val target = path.trimEnd('/') + "/" + nameInput.trim()
                     dialog = ""
-                    if (item != null && nameInput.isNotBlank() && !nameInput.contains('/')) perform("mv ${remoteQuote(item.path)} ${remoteQuote(target)}", "Item renamed.")
+                    if (item != null && nameInput.isNotBlank() && !nameInput.contains('/')) {
+                        val command = "if [ -e ${remoteQuote(target)} ]; then echo DESTINATION_EXISTS; else mv ${remoteQuote(item.path)} ${remoteQuote(target)}; fi"
+                        perform(command, "Item renamed.")
+                    }
                 }) { Text("Rename") }
             },
             dismissButton = { TextButton(onClick = { dialog = "" }) { Text("Cancel") } }
