@@ -124,7 +124,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         }
     }
 
-    /** Cancels the current shell request without disconnecting the authenticated ADB session. */
+    /** Cancels active shell or sync streams without disconnecting the authenticated ADB session. */
     fun cancelCurrentCommand() {
         activeCommandStreams.toList().forEach { stream ->
             if (activeCommandStreams.remove(stream)) runCatching { stream.close() }
@@ -136,7 +136,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
         if (!isConnected()) throw IOException("Connect a wireless ADB device before transferring files.")
         val stream = openStream("sync:")
-            activeCommandStreams.add(stream)
+        activeCommandStreams.add(stream)
         try {
             val input = DataInputStream(stream.openInputStream())
             val output = DataOutputStream(stream.openOutputStream())
@@ -166,7 +166,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
             }
             0L
         } finally {
-                activeCommandStreams.remove(stream)
+            activeCommandStreams.remove(stream)
             runCatching { stream.close() }
         }
     }
@@ -194,6 +194,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
                     sent += count
                 }
                 writeSyncHeader(output, "DONE", (System.currentTimeMillis() / 1000L).toInt())
+                output.flush()
                 val id = readSyncId(input)
                 val value = readIntLittleEndian(input)
                 when (id) {
