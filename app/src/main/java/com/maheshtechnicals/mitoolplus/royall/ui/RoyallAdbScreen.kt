@@ -1302,6 +1302,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                         Text("Transport", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             when {
+                                isUsbTransport && networkActive -> "USB OTG + ${manager.connectionLabel()} (multiple sessions)"
                                 isUsbTransport -> "USB OTG"
                                 networkActive -> manager.connectionLabel()
                                 else -> "USB authorization pending"
