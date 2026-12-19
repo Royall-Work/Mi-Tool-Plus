@@ -7,7 +7,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,8 +64,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,7 +73,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.LuminanceSource
-import com.google.zxing.MultiFormatReader
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.maheshtechnicals.mitoolplus.royall.adb.RoyallAdbConnectionManager
@@ -311,6 +307,7 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
         val endpoint = connectEndpoints.firstOrNull { it.host == pendingQrConnectHost } ?: return@LaunchedEffect
         val address = endpoint.host
         val port = endpoint.port
+        qrPairComplete = false
         busy = true
         status = "Pairing complete. Connecting to $address:$port…"
         try {
@@ -319,8 +316,8 @@ fun RoyallAdbScreen(onBack: () -> Unit) {
             host = address
             networkConnected = manager.connected()
             pendingQrConnectHost = ""
-            qrPairComplete = false
         } catch (error: Exception) {
+            pendingQrConnectHost = ""
             status = error.message ?: "Paired, but automatic Wireless Debugging connection failed."
         } finally {
             busy = false
