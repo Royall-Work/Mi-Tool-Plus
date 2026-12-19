@@ -597,7 +597,7 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             onStatus = { status = it },
                             onCancel = ::cancelAdbOperation,
                             loadVisual = { packageName ->
-                                if (usbAdb?.isConnected == true || !manager.connected()) {
+                                if (usbAdb?.isConnected != true && !manager.connected()) {
                                     null
                                 } else {
                                     val remoteApk = executeAdbCommand("pm path $packageName").second
@@ -610,7 +610,13 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                                     } else {
                                         val localApk = File(context.cacheDir, "royall_${packageName.replace('.', '_')}.apk")
                                         try {
-                                            FileOutputStream(localApk).use { manager.pullFile(remoteApk, it) }
+                                            FileOutputStream(localApk).use { output ->
+                                                if (usbAdb?.isConnected == true) {
+                                                    RoyallAdbUsbBridge.pullFile(remoteApk, output)
+                                                } else {
+                                                    manager.pullFile(remoteApk, output)
+                                                }
+                                            }
                                             val archive = context.packageManager.getPackageArchiveInfo(
                                                 localApk.absolutePath,
                                                 PackageManager.GET_META_DATA
@@ -641,18 +647,20 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                             onBusyChange = { busy = it },
                             onStatus = { status = it },
                             onCancel = ::cancelAdbOperation,
-                            canTransfer = usbAdb?.isConnected != true && manager.connected(),
+                            canTransfer = usbAdb?.isConnected == true || manager.connected(),
                             pull = { remotePath, output ->
-                                if (usbAdb?.isConnected == true || !manager.connected()) {
-                                    throw IOException("File transfer currently uses the active wireless ADB transport.")
+                                when {
+                                    usbAdb?.isConnected == true -> RoyallAdbUsbBridge.pullFile(remotePath, output)
+                                    manager.connected() -> manager.pullFile(remotePath, output)
+                                    else -> throw IOException("Connect an ADB device before downloading files.")
                                 }
-                                manager.pullFile(remotePath, output)
                             },
                             push = { input, remotePath ->
-                                if (usbAdb?.isConnected == true || !manager.connected()) {
-                                    throw IOException("File transfer currently uses the active wireless ADB transport.")
+                                when {
+                                    usbAdb?.isConnected == true -> RoyallAdbUsbBridge.pushFile(input, remotePath)
+                                    manager.connected() -> manager.pushFile(input, remotePath)
+                                    else -> throw IOException("Connect an ADB device before uploading files.")
                                 }
-                                manager.pushFile(input, remotePath)
                             }
                         )
                     }
