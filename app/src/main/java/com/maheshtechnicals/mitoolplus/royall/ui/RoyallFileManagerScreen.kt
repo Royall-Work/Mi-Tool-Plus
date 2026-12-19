@@ -66,7 +66,7 @@ private fun remoteQuote(value: String): String = "'" + value.replace("'", "'\\''
 
 private fun validRemoteName(value: String): Boolean =
     value.isNotBlank() && value == value.trim() && value != "." && value != ".." &&
-        '/' !in value && '\\u0000' !in value && value.none { it.isISOControl() }
+        '/' !in value && value.none { it.code < 32 || it.code == 127 }
 
 private fun isPreviewableRemote(name: String): Boolean =
     name.substringAfterLast('.', "").lowercase() in setOf(
