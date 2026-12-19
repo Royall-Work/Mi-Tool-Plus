@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -155,6 +156,8 @@ internal fun RoyallAppManagerScreen(
             }
         }
     }
+
+    LaunchedEffect(Unit) { refresh() }
 
     val visible = apps.filter { app ->
         (filter == "All" || (filter == "System" && app.isSystem) || (filter == "User" && !app.isSystem)) &&
