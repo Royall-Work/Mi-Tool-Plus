@@ -45,7 +45,8 @@ internal fun RoyallAppManagerScreen(
     busy: Boolean,
     execute: suspend (String) -> String,
     onBusyChange: (Boolean) -> Unit,
-    onStatus: (String) -> Unit
+    onStatus: (String) -> Unit,
+    onCancel: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<RoyallRemoteApp>>(emptyList()) }
@@ -147,7 +148,10 @@ internal fun RoyallAppManagerScreen(
                         Icon(Icons.Rounded.Refresh, contentDescription = null)
                         Text(" Refresh")
                     }
-                    if (busy) CircularProgressIndicator(Modifier.padding(start = 12.dp))
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.padding(start = 12.dp))
+                        TextButton(onClick = onCancel) { Text("Cancel") }
+                    }
                     Text("${if (loaded) visible.size else 0} shown", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
                 }
                 OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search package") }, singleLine = true, modifier = Modifier.fillMaxWidth())
