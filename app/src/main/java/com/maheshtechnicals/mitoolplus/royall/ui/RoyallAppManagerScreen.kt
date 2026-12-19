@@ -1,5 +1,7 @@
 package com.maheshtechnicals.mitoolplus.royall.ui
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,10 +31,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+
+private data class RoyallAppVisual(val label: String, val icon: Bitmap?)
 
 private data class RoyallRemoteApp(
     val packageName: String,
@@ -46,7 +51,8 @@ internal fun RoyallAppManagerScreen(
     execute: suspend (String) -> String,
     onBusyChange: (Boolean) -> Unit,
     onStatus: (String) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    loadVisual: suspend (String) -> Pair<String, Bitmap?>?
 ) {
     val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<RoyallRemoteApp>>(emptyList()) }
@@ -54,6 +60,7 @@ internal fun RoyallAppManagerScreen(
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
     var selected by remember { mutableStateOf<RoyallRemoteApp?>(null) }
+    var visuals by remember { mutableStateOf<Map<String, RoyallAppVisual>>(emptyMap()) }
     var details by remember { mutableStateOf("Loading app details…") }
     var confirmAction by remember { mutableStateOf<Pair<RoyallRemoteApp, String>?>(null) }
 
@@ -110,6 +117,11 @@ internal fun RoyallAppManagerScreen(
         scope.launch {
             onBusyChange(true)
             try {
+                if (visuals[app.packageName] == null) {
+                    runCatching { loadVisual(app.packageName) }.getOrNull()?.let { visual ->
+                        visuals = visuals + (app.packageName to RoyallAppVisual(visual.first, visual.second))
+                    }
+                }
                 val raw = execute("dumpsys package ${app.packageName}")
                 val fields = listOf(
                     "versionName" to Regex("versionName=([^\\s]+)"),
@@ -180,10 +192,15 @@ internal fun RoyallAppManagerScreen(
                     Card(onClick = { inspect(app) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(if (app.isSystem) Icons.Rounded.Android else Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                val visual = visuals[app.packageName]
+                                if (visual?.icon != null) {
+                                    Image(visual.icon.asImageBitmap(), contentDescription = visual.label, modifier = Modifier.padding(end = 10.dp))
+                                } else {
+                                    Icon(if (app.isSystem) Icons.Rounded.Android else Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                }
                                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                    Text(app.packageName, style = MaterialTheme.typography.bodyMedium)
-                                    Text("${if (app.isSystem) "System" else "User"} app · versionCode ${app.versionCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(visual?.label ?: app.packageName, style = MaterialTheme.typography.bodyMedium)
+                                    Text("${app.packageName} · ${if (app.isSystem) "System" else "User"} · vCode ${app.versionCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(onClick = { inspect(app) }, enabled = !busy) { Text("Details") }
                             }
@@ -203,7 +220,7 @@ internal fun RoyallAppManagerScreen(
     selected?.let { app ->
         AlertDialog(
             onDismissRequest = { selected = null },
-            title = { Text(app.packageName) },
+            title = { Text(visuals[app.packageName]?.label ?: app.packageName) },
             text = { Text(details, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) },
             confirmButton = { TextButton(onClick = { selected = null }) { Text("Close") } }
         )
