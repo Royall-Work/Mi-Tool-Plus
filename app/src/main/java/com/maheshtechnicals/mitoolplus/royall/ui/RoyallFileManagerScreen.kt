@@ -15,8 +15,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Rename
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -101,7 +100,7 @@ internal fun RoyallFileManagerScreen(
             onBusyChange(true)
             try {
                 val output = execute(command)
-                if (output.contains("Permission denied", true) || output.startsWith("ERROR:")) {
+                if (output.contains("Permission denied", true) || output.startsWith("ERROR:") || output.contains("DESTINATION_EXISTS")) {
                     onStatus(output)
                 } else {
                     onStatus(success)
@@ -228,7 +227,7 @@ internal fun RoyallFileManagerScreen(
                                 TextButton(onClick = { clipboardPath = file.path; moveClipboard = false }, enabled = !busy) { Text("Copy") }
                                 TextButton(onClick = { clipboardPath = file.path; moveClipboard = true }, enabled = !busy) { Text("Cut") }
                                 TextButton(onClick = { selected = file; nameInput = file.name; dialog = "rename" }, enabled = !busy) {
-                                    Icon(Icons.Rounded.Rename, contentDescription = null)
+                                    Icon(Icons.Rounded.Edit, contentDescription = null)
                                     Text("Rename")
                                 }
                                 TextButton(onClick = { selected = file; dialog = "delete" }, enabled = !busy) {
