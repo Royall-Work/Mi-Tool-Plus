@@ -5,6 +5,7 @@ import com.maheshtechnicals.mitoolplus.universal.fastboot.AdbUsbDevice
 import com.maheshtechnicals.mitoolplus.usb.UsbHub
 import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Royall adapter over the app's existing, process-wide USB ADB owner.
@@ -14,6 +15,12 @@ import java.io.IOException
  * devices or implement the ADB wire protocol a second time.
  */
 object RoyallAdbUsbBridge {
+    private val commandCancelled = AtomicBoolean(false)
+
+    fun cancelCurrentCommand() {
+        commandCancelled.set(true)
+    }
+
     fun start(context: Context) {
         UsbHub.start(context.applicationContext)
     }
@@ -31,17 +38,22 @@ object RoyallAdbUsbBridge {
         UsbHub.usbManager.scanForConnectedDevices(userTriggered = true)
     }
 
-    suspend fun executeShell(command: String, timeoutMs: Long = 8000L): String {
+    suspend fun executeShell(command: String, timeoutMs: Long = 120000L): String {
+        commandCancelled.set(false)
         val device = UsbHub.adbDeviceFlow.value
             ?: throw IOException("No ADB device is connected over USB OTG.")
         if (!device.isConnected) throw IOException("The USB ADB device has disconnected.")
 
-        val result = UsbHub.runExclusive("Royall ADB over USB") {
-            if (!device.isConnected) throw IOException("The USB ADB device has disconnected.")
-            device.executeCommand(command, timeoutMs)
-        }.getOrElse { throw IOException(it.message ?: "USB ADB command failed.", it) }
+        try {
+            val result = UsbHub.runExclusive("Royall ADB over USB") {
+                if (!device.isConnected) throw IOException("The USB ADB device has disconnected.")
+                device.executeCommand(command, timeoutMs) { commandCancelled.get() }
+            }.getOrElse { throw IOException(it.message ?: "USB ADB command failed.", it) }
 
-        if (!result.first) throw IOException(result.second.ifBlank { "USB ADB command failed." })
-        return result.second
+            if (!result.first) throw IOException(result.second.ifBlank { "USB ADB command failed." })
+            return result.second
+        } finally {
+            commandCancelled.set(false)
+        }
     }
 }
