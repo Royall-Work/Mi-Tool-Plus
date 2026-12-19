@@ -274,7 +274,7 @@ internal fun RoyallFileManagerScreen(
                     Text("Clipboard: ${clipboardPath?.substringAfterLast('/')} · ${if (moveClipboard) "move" else "copy"}", style = MaterialTheme.typography.labelSmall)
                 }
                 if (!canTransfer) {
-                    Text("Upload and download work over USB OTG or Wireless ADB. Android permission boundaries still apply to protected target paths.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Connect a USB OTG or Wireless ADB device to upload and download files.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
