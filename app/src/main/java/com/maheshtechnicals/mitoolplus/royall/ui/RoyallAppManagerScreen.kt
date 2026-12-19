@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -109,7 +110,7 @@ internal fun RoyallAppManagerScreen(
                     if (!name.matches(Regex("[A-Za-z0-9_.]+"))) return@mapNotNull null
                     val code = Regex("versionCode:(\\d+)").find(body)?.groupValues?.get(1) ?: "—"
                     RoyallRemoteApp(name, raw.substringBefore("__ROYALL_USER__").contains(value), code)
-                }.distinctBy { it.packageName }.sortedBy { it.packageName }
+                }.distinctBy { it.packageName }.sortedBy { it.packageName }.toList()
                 apps = parsed
                 loaded = true
                 onStatus("Loaded ${parsed.size} system and user packages.")
