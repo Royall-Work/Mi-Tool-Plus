@@ -120,9 +120,9 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
 
     /** Cancels the current shell request without disconnecting the authenticated ADB session. */
     fun cancelCurrentCommand() {
-        val stream = activeShellStream
-        activeShellStream = null
-        runCatching { stream?.close() }
+        activeCommandStreams.toList().forEach { stream ->
+            if (activeCommandStreams.remove(stream)) runCatching { stream.close() }
+        }
     }
 
     /** Downloads a remote file through ADB sync without routing binary data through shell text. */
@@ -130,7 +130,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
         require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
         if (!isConnected()) throw IOException("Connect a wireless ADB device before transferring files.")
         val stream = openStream("sync:")
-        activeShellStream = stream
+            activeCommandStreams.add(stream)
         try {
             val input = DataInputStream(stream.openInputStream())
             val output = DataOutputStream(stream.openOutputStream())
@@ -160,7 +160,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
             }
             0L
         } finally {
-            if (activeShellStream === stream) activeShellStream = null
+                activeCommandStreams.remove(stream)
             runCatching { stream.close() }
         }
     }
@@ -171,7 +171,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
             require(remotePath.isNotBlank() && !remotePath.contains('\u0000')) { "Invalid remote path." }
             if (!isConnected()) throw IOException("Connect a wireless ADB device before transferring files.")
             val stream = openStream("sync:")
-            activeShellStream = stream
+            activeCommandStreams.add(stream)
             try {
                 val input = DataInputStream(stream.openInputStream())
                 val output = DataOutputStream(stream.openOutputStream())
@@ -199,7 +199,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
                     else -> throw IOException("Unexpected ADB sync response: $id")
                 }
             } finally {
-                if (activeShellStream === stream) activeShellStream = null
+                activeCommandStreams.remove(stream)
                 runCatching { stream.close() }
             }
         }
@@ -230,6 +230,7 @@ class RoyallAdbConnectionManager private constructor(context: Context) : AbsAdbC
 
 
     suspend fun disconnectSession() = withContext(Dispatchers.IO) {
+        cancelCurrentCommand()
         disconnect()
     }
 
