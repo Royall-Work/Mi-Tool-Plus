@@ -8,17 +8,23 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Royall adapter over the app's existing, process-wide USB ADB owner.
  * UsbHub remains responsible for device discovery, permissions, authentication and USB lifetime.
  */
 object RoyallAdbUsbBridge {
-    private val activeCancellation = AtomicReference<AtomicBoolean?>(null)
+    private val activeCancellations = ConcurrentHashMap.newKeySet<AtomicBoolean>()
 
     fun cancelCurrentCommand() {
-        activeCancellation.get()?.set(true)
+        activeCancellations.forEach { it.set(true) }
+    }
+
+    private fun beginOperation(): AtomicBoolean =
+        AtomicBoolean(false).also(activeCancellations::add)
+
+    private fun endOperation(cancellation: AtomicBoolean) {
+        activeCancellations.remove(cancellation)
     }
 
     fun start(context: Context) {
@@ -39,8 +45,7 @@ object RoyallAdbUsbBridge {
     }
 
     suspend fun executeShell(command: String, timeoutMs: Long = 120000L): String {
-        val cancellation = AtomicBoolean(false)
-        activeCancellation.set(cancellation)
+        val cancellation = beginOperation()
         try {
             val device = requireConnectedDevice()
             val result = UsbHub.runExclusive("Royall ADB over USB") {
@@ -51,33 +56,31 @@ object RoyallAdbUsbBridge {
             if (!result.first) throw IOException(result.second.ifBlank { "USB ADB command failed." })
             return result.second
         } finally {
-            activeCancellation.compareAndSet(cancellation, null)
+            endOperation(cancellation)
         }
     }
 
     suspend fun pullFile(remotePath: String, sink: OutputStream): Long {
-        val cancellation = AtomicBoolean(false)
-        activeCancellation.set(cancellation)
+        val cancellation = beginOperation()
         try {
             val device = requireConnectedDevice()
             return UsbHub.runExclusive("Royall ADB USB file download") {
                 device.pullFile(remotePath, sink, isCancelled = { cancellation.get() })
             }.getOrElse { throw IOException(it.message ?: "USB ADB file download failed.", it) }
         } finally {
-            activeCancellation.compareAndSet(cancellation, null)
+            endOperation(cancellation)
         }
     }
 
     suspend fun pushFile(source: InputStream, remotePath: String): Long {
-        val cancellation = AtomicBoolean(false)
-        activeCancellation.set(cancellation)
+        val cancellation = beginOperation()
         try {
             val device = requireConnectedDevice()
             return UsbHub.runExclusive("Royall ADB USB file upload") {
                 device.pushFile(source, remotePath, isCancelled = { cancellation.get() })
             }.getOrElse { throw IOException(it.message ?: "USB ADB file upload failed.", it) }
         } finally {
-            activeCancellation.compareAndSet(cancellation, null)
+            endOperation(cancellation)
         }
     }
 
