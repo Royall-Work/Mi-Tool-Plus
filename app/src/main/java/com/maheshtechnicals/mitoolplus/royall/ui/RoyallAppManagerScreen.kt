@@ -65,7 +65,8 @@ internal fun RoyallAppManagerScreen(
                 val output = execute(command)
                 onStatus(output.ifBlank { success })
                 if (command.startsWith("pm uninstall") && output.contains("Success", true)) {
-                    apps = apps.filterNot { it.packageName == selected?.packageName }
+                    val removedPackage = command.substringAfterLast(' ').trim()
+                    apps = apps.filterNot { it.packageName == removedPackage }
                     selected = null
                 }
             } catch (error: Exception) {
