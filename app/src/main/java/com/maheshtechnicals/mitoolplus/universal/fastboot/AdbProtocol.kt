@@ -824,6 +824,7 @@ class AdbUsbDevice(
         if (!isAuthorized) connectHandshake() ?: throw IOException("USB ADB authorization failed.")
         ioMutex.withLock {
             if (closed || !isAuthorized) throw IOException("USB ADB device is not connected.")
+            if (isCancelled()) throw IOException("ADB file operation cancelled.")
             val localId = nextLocalStreamId.getAndIncrement()
             var remoteId = 0
             var streamOpened = false
@@ -962,6 +963,7 @@ class AdbUsbDevice(
         if (!isAuthorized) connectHandshake() ?: throw IOException("USB ADB authorization failed.")
         ioMutex.withLock {
             if (closed || !isAuthorized) throw IOException("USB ADB device is not connected.")
+            if (isCancelled()) throw IOException("ADB file operation cancelled.")
             val localId = nextLocalStreamId.getAndIncrement()
             var remoteId = 0
             var streamOpened = false
