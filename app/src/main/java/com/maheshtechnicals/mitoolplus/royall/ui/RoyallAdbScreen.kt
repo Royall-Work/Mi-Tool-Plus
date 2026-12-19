@@ -881,7 +881,7 @@ private fun UsbAdbCard(
             }
             Text(
                 when {
-                    connected && authorized -> "Connected: \${deviceName.ifBlank { "Android device" }} · $modeLabel"
+                    connected && authorized -> "Connected: " + deviceName.ifBlank { "Android device" } + " · " + modeLabel
                     awaitingAuth -> "USB device detected. Approve the USB debugging prompt on the target phone."
                     connected -> "USB device detected. Waiting for ADB authorization."
                     else -> "Connect the target phone by USB OTG and enable USB debugging."
