@@ -652,8 +652,11 @@ fun RoyallAdbScreen(showFastboot: Boolean = false, onBack: () -> Unit) {
                                             if (appInfo == null) null else {
                                                 appInfo.sourceDir = localApk.absolutePath
                                                 appInfo.publicSourceDir = localApk.absolutePath
-                                                appInfo.loadLabel(context.packageManager).toString() to
-                                                    appInfo.loadIcon(context.packageManager).toBitmap(96, 96)
+                                                Triple(
+                                                    appInfo.loadLabel(context.packageManager).toString(),
+                                                    appInfo.loadIcon(context.packageManager).toBitmap(96, 96),
+                                                    archive.versionName
+                                                )
                                             }
                                         } finally {
                                             localApk.delete()
