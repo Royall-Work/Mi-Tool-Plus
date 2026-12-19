@@ -127,10 +127,6 @@ internal fun RoyallAppManagerScreen(
         activeJob = scope.launch {
             onBusyChange(true)
             try {
-                if (visuals[app.packageName] == null) {
-                    val visual = try { loadVisual(app.packageName) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-                    visual?.let { visuals = visuals + (app.packageName to RoyallAppVisual(it.first, it.second)) }
-                }
                 val raw = execute("dumpsys package ${app.packageName}")
                 val fields = listOf(
                     "versionName" to Regex("versionName=([^\\s]+)"),
