@@ -44,8 +44,7 @@ fun DashboardScreen(
     onOpenAssistant: () -> Unit,
     onOpenCommunity: () -> Unit,
     onOpenExtractor: () -> Unit,
-    onOpenDownloadHub: () -> Unit = {},
-    onOpenRoyallTools: () -> Unit = {}
+    onOpenDownloadHub: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -240,16 +239,6 @@ fun DashboardScreen(
             icon = Icons.Rounded.DeveloperBoard,
             accentColor = MiCyan,
             onClick = onOpenUniversal,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        ToolFeatureCard(
-            title = "Royall ADB & Fastboot Tools",
-            subtitle = "ADB over Wi-Fi / TCP-IP now · Fastboot bundle next",
-            badge = "Network ADB",
-            icon = Icons.Rounded.SettingsEthernet,
-            accentColor = MiCyan,
-            onClick = onOpenRoyallTools,
             modifier = Modifier.fillMaxWidth()
         )
 

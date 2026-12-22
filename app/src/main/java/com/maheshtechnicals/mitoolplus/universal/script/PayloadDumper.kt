@@ -58,6 +58,10 @@ object PayloadDumper {
         override val totalSize: Long
     ) : PayloadSource {
         override fun readFully(position: Long, dest: ByteArray, length: Int) {
+            // Never read past the payload entry into the next zip entry / central directory (audit C5).
+            if (position < 0L || position > totalSize - length) {
+                throw EOFException("Read of $length bytes at $position lies outside the payload ($totalSize bytes)")
+            }
             val buf = ByteBuffer.wrap(dest, 0, length)
             var currentPos = baseOffset + position
             while (buf.hasRemaining()) {
@@ -124,7 +128,8 @@ object PayloadDumper {
         val totalBytes: Long,
         val speedMbPerSec: Double,
         val overallPercent: Int,
-        val activeWorkers: List<ActiveExtractionWorker>
+        val activeWorkers: List<ActiveExtractionWorker>,
+        val partitions: List<UnpackItem> = emptyList()
     )
 
     private data class PayloadHeader(
@@ -404,7 +409,27 @@ object PayloadDumper {
                             totalBytes = totalPayloadBytes,
                             speedMbPerSec = speedMb,
                             overallPercent = highestPct,
-                            activeWorkers = active
+                            activeWorkers = active,
+                            partitions = selectedPartitions.map { p ->
+                                val written = partReportedBytes[p.name] ?: 0L
+                                val done = p.name in finishedPartitions
+                                val pct = when {
+                                    done -> 100
+                                    p.size > 0L -> ((written * 100L) / p.size).toInt().coerceIn(0, 99)
+                                    else -> 0
+                                }
+                                UnpackItem(
+                                    name = p.name,
+                                    sizeBytes = maxOf(0L, p.size),
+                                    bytesWritten = if (done) maxOf(0L, p.size) else written,
+                                    percent = pct,
+                                    state = when {
+                                        done -> UnpackState.DONE
+                                        written > 0L -> UnpackState.UNPACKING
+                                        else -> UnpackState.QUEUED
+                                    }
+                                )
+                            }
                         )
                     )
                 }
@@ -530,6 +555,14 @@ object PayloadDumper {
             return@coroutineScope emptyList()
         }
 
+        // Prioritize firmware partitions first so device controls & fastbootd files are ready immediately
+        val criticalFirmware = setOf(
+            "boot", "init_boot", "dtbo", "vendor_boot", "lk", "vbmeta", "vbmeta_system",
+            "vbmeta_vendor", "preloader_raw", "logo", "tee", "modem", "apusys", "dpm"
+        )
+        val sortedPartitions = partitionsToExtract.sortedByDescending { it.name.lowercase() in criticalFirmware }
+        val unpackDone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
         val completedCount = AtomicInteger(0)
         val totalBytesWritten = AtomicLong(0L)
         val highestPercent = AtomicInteger(0)
@@ -542,6 +575,7 @@ object PayloadDumper {
             synchronized(snapshotLock) {
                 if (finishPartitionName != null) {
                     activeWorkersMap.remove(finishPartitionName)
+                    unpackDone.add(finishPartitionName)
                     completedCount.incrementAndGet()
                 }
                 val now = System.currentTimeMillis()
@@ -578,7 +612,16 @@ object PayloadDumper {
                             totalBytes = totalPayloadBytes,
                             speedMbPerSec = speedMb,
                             overallPercent = monotonicPct,
-                            activeWorkers = sortedWorkers
+                            activeWorkers = sortedWorkers,
+                            partitions = sortedPartitions.map { p ->
+                                val size = maxOf(0L, p.size)
+                                val worker = activeWorkersMap[p.name]
+                                when {
+                                    p.name in unpackDone -> UnpackItem(p.name, size, size, 100, UnpackState.DONE)
+                                    worker != null -> UnpackItem(p.name, size, worker.bytesWritten, worker.percent, UnpackState.UNPACKING)
+                                    else -> UnpackItem(p.name, size, 0L, 0, UnpackState.QUEUED)
+                                }
+                            }
                         )
                     )
                 }
@@ -594,20 +637,22 @@ object PayloadDumper {
         val maxConcurrency = if (memoryConstrained) 2 else Runtime.getRuntime().availableProcessors().coerceIn(2, maxWorkers)
         val semaphore = Semaphore(maxConcurrency)
 
-        // Prioritize firmware partitions first so device controls & fastbootd files are ready immediately
-        val criticalFirmware = setOf(
-            "boot", "init_boot", "dtbo", "vendor_boot", "lk", "vbmeta", "vbmeta_system",
-            "vbmeta_vendor", "preloader_raw", "logo", "tee", "modem", "apusys", "dpm"
-        )
         requireFullPayload(partitionsToExtract)
         val outFiles = validatePartitionsAndResolveOutputs(outputDir, partitionsToExtract, blockSize)
+        if (source.totalSize > 0L) requireOperationsInsidePayload(partitionsToExtract, source.totalSize - dataOffsetStart)
+        sweepStaleStaging(outputDir)
+        requireFreeSpace(outputDir, totalPayloadBytes)
         val stagingNonce = UUID.randomUUID().toString().take(8)
-        val sortedPartitions = partitionsToExtract.sortedByDescending { it.name.lowercase() in criticalFirmware }
+        // Verified images wait here and are published together after EVERY partition passed, so a failure leaves no
+        // half set of images behind (audit C9) and never touches a previous good file (audit C24).
+        val verified = java.util.concurrent.ConcurrentHashMap<File, File>()
 
         val jobs = sortedPartitions.map { part ->
             async(Dispatchers.IO) {
+                // Sibling failures cancel this scope; poll it as well as the caller's flag (audit C6).
+                val stop = { isCancelled() || !isActive }
                 semaphore.withPermit {
-                    if (isCancelled()) throw CancellationException("Extraction cancelled")
+                    if (stop()) throw CancellationException("Extraction cancelled")
                     onPartitionLog(part.name)
                     activeWorkersMap[part.name] = ActiveExtractionWorker(
                         partitionName = part.name,
@@ -628,7 +673,7 @@ object PayloadDumper {
                             part = part,
                             blockSize = blockSize,
                             outFile = stagedFile,
-                            isCancelled = isCancelled
+                            isCancelled = stop
                         ) { coveredBytes, partPct ->
                             val clampedBytes = if (part.size > 0L) minOf(part.size, coveredBytes) else coveredBytes
                             val delta = (clampedBytes - reportedPartBytes).coerceAtLeast(0L)
@@ -644,15 +689,12 @@ object PayloadDumper {
                             )
                             emitSnapshot(part.name, force = false)
                         }
-                        verifyPartitionOutput(stagedFile, part)
-                        publishStagedFile(stagedFile, outFile)
+                        verifyPartitionOutput(stagedFile, part, stop)
+                        verified[outFile] = stagedFile
                         completedOk = true
                     } finally {
-                        if (stagedFile.exists()) {
+                        if (!completedOk && stagedFile.exists()) {
                             try { stagedFile.delete() } catch (_: Exception) {}
-                        }
-                        if (!completedOk) {
-                            try { outFile.delete() } catch (_: Exception) {}
                         }
                     }
 
@@ -666,7 +708,42 @@ object PayloadDumper {
             }
         }
 
-        jobs.awaitAll()
+        try {
+            jobs.awaitAll()
+            for ((destination, staged) in verified) publishStagedFile(staged, destination)
+        } catch (t: Throwable) {
+            for ((_, staged) in verified) try { staged.delete() } catch (_: Exception) {}
+            throw t
+        }
+        outFiles.values.toList()
+    }
+
+    /**
+     * Fails before any byte is written when the volume cannot hold the images. Output files are created sparse, so a full
+     * disk would otherwise only show up minutes into the run, after most of the work was done (audit C8).
+     */
+    internal fun requireFreeSpace(dir: File, neededBytes: Long, reserveBytes: Long = 64L * 1024 * 1024) {
+        val free = try { dir.usableSpace } catch (_: Exception) { 0L }
+        if (free <= 0L) return // unknown on this volume: do not block
+        require(free >= neededBytes + reserveBytes) {
+            "Not enough free space: the images need ${neededBytes / (1024 * 1024)} MB, only ${free / (1024 * 1024)} MB is free"
+        }
+    }
+
+    /** Removes `.staging_*.tmp` files a killed run left behind (they never get a second chance: the nonce changes). */
+    internal fun sweepStaleStaging(dir: File) {
+        dir.listFiles { f -> f.isFile && f.name.startsWith(".staging_") && f.name.endsWith(".tmp") }
+            ?.forEach { try { it.delete() } catch (_: Exception) {} }
+    }
+
+    /** Every operation must read from inside the payload data region (audit C5). */
+    internal fun requireOperationsInsidePayload(parts: List<PartitionInfo>, dataRegionBytes: Long) {
+        for (part in parts) for (op in part.operations) {
+            if (op.type == 6 || op.type == 7 || op.dataLength == 0L) continue
+            require(op.dataOffset <= dataRegionBytes && op.dataLength <= dataRegionBytes - op.dataOffset) {
+                "Operation data of ${part.name} lies outside the payload (offset ${op.dataOffset}, length ${op.dataLength})"
+            }
+        }
     }
 
     /**
@@ -682,6 +759,9 @@ object PayloadDumper {
         val bad = unsupportedOperationType(parts.flatMap { p -> p.operations.map { it.type } })
         if (bad != null) throw IllegalStateException("Unsupported payload: operation type $bad needs a base image (incremental OTA). Use a full OTA.")
     }
+
+    /** Largest compressed operation accepted. delta_generator defaults to 200 MiB chunks for full OTAs. */
+    private const val MAX_OP_DATA_BYTES = 512L * 1024 * 1024
 
     private val safePartitionNameRegex = Regex("^[A-Za-z0-9_.-]+$")
 
@@ -726,6 +806,9 @@ object PayloadDumper {
 
     private fun validatePartitionExtents(part: PartitionInfo, blockSize: Long) {
         require(part.size >= 0L) { "Negative partition size for ${part.name}: ${part.size}" }
+        // An image that cannot be checked is not published: AOSP full OTAs always carry size and SHA-256 (audit C3).
+        require(part.size > 0L) { "The payload does not state the size of ${part.name}, so the image cannot be verified" }
+        require(part.sha256Hash.size == 32) { "The payload has no SHA-256 for ${part.name}, so the image cannot be verified" }
         val maxBlockEnd = if (part.size > 0L) (part.size + blockSize - 1L) / blockSize else Long.MAX_VALUE / blockSize
         val intervals = mutableListOf<Pair<Long, Long>>()
 
@@ -735,6 +818,9 @@ object PayloadDumper {
             }
             require(op.dataOffset >= 0L && op.dataLength >= 0L) {
                 "Negative data offset/length in ${part.name}"
+            }
+            require(op.dataLength <= MAX_OP_DATA_BYTES) {
+                "Operation data of ${part.name} is ${op.dataLength} bytes (limit $MAX_OP_DATA_BYTES)"
             }
             for (ext in op.dstExtents) {
                 require(ext.startBlock >= 0L && ext.numBlocks > 0L) {
@@ -787,15 +873,16 @@ object PayloadDumper {
         }
     }
 
-    private fun verifyPartitionOutput(file: File, part: PartitionInfo) {
+    private fun verifyPartitionOutput(file: File, part: PartitionInfo, isCancelled: () -> Boolean = { false }) {
         if (part.size > 0L && file.length() != part.size) {
             throw IllegalStateException("Output size ${file.length()} != expected ${part.size} for ${part.name}")
         }
         if (part.sha256Hash.isNotEmpty()) {
             val digest = MessageDigest.getInstance("SHA-256")
-            val buf = ByteArray(128 * 1024)
+            val buf = ByteArray(1024 * 1024)
             file.inputStream().use { input ->
                 while (true) {
+                    if (isCancelled()) throw CancellationException("Extraction cancelled")
                     val read = input.read(buf)
                     if (read <= 0) break
                     digest.update(buf, 0, read)
@@ -1067,8 +1154,14 @@ object PayloadDumper {
         val initCap = minOf(maxOf(expectedBytes.coerceAtMost(8L * 1024 * 1024).toInt(), 64 * 1024), 8 * 1024 * 1024)
         val out = ByteArrayOutputStream(initCap)
         val buf = ByteArray(64 * 1024)
+        // The operation's extents say exactly how much data it may produce; a decoder that goes past that is a
+        // decompression bomb (audit C4). One block of slack covers a final partial block.
+        val cap = expectedBytes.coerceAtLeast(0L) + 64 * 1024L
+        var total = 0L
         var len: Int
         while (stream.read(buf).also { len = it } > 0) {
+            total += len
+            if (total > cap) throw IllegalStateException("Decompressed data exceeds the $expectedBytes bytes this operation may write")
             out.write(buf, 0, len)
         }
         return out.toByteArray()
@@ -1242,7 +1335,8 @@ object PayloadDumper {
                 if ((b and 0x80) == 0) return result
                 shift += 7
             }
-            return result
+            // A manifest that ends inside a number is corrupt; silently using the partial value would disable checks.
+            throw IllegalStateException("Corrupt payload manifest: truncated number")
         }
 
         fun readTag(): Pair<Int, Int> {
@@ -1253,10 +1347,11 @@ object PayloadDumper {
         }
 
         fun readBytes(): ByteArray {
-            val len = readVarint().toInt()
-            if (len < 0 || pos + len > buffer.size) {
-                return ByteArray(0)
+            val rawLen = readVarint()
+            if (rawLen < 0L || rawLen > buffer.size - pos) {
+                throw IllegalStateException("Corrupt payload manifest: truncated field")
             }
+            val len = rawLen.toInt()
             val bytes = buffer.copyOfRange(pos, pos + len)
             pos += len
             return bytes
@@ -1272,11 +1367,12 @@ object PayloadDumper {
                 0 -> readVarint() // Varint
                 1 -> pos = minOf(buffer.size, pos + 8) // 64-bit
                 2 -> { // Length-delimited
-                    val len = readVarint().toInt()
-                    pos = minOf(buffer.size, pos + len)
+                    val rawLen = readVarint()
+                    if (rawLen < 0L || rawLen > buffer.size - pos) throw IllegalStateException("Corrupt payload manifest: truncated field")
+                    pos += rawLen.toInt()
                 }
                 5 -> pos = minOf(buffer.size, pos + 4) // 32-bit
-                else -> pos = buffer.size // Unknown or end group
+                else -> throw IllegalStateException("Corrupt payload manifest: unsupported wire type $wireType")
             }
         }
     }

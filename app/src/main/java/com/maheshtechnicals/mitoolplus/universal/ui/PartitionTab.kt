@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.maheshtechnicals.mitoolplus.ui.components.StatusBanner
 import com.maheshtechnicals.mitoolplus.ui.theme.MiCyan
 import com.maheshtechnicals.mitoolplus.ui.theme.MiOrange
+import com.maheshtechnicals.mitoolplus.ui.theme.StatusDanger
 import com.maheshtechnicals.mitoolplus.ui.theme.StatusSuccess
 import com.maheshtechnicals.mitoolplus.ui.theme.StatusWarning
 import com.maheshtechnicals.mitoolplus.universal.fastboot.CommandPolicy
@@ -61,12 +62,14 @@ fun PartitionTab(
     val zipError by viewModel.zipInspectionError.collectAsState()
     val selectiveFolderLabel by viewModel.selectiveOutputFolderLabel.collectAsState()
     val selectiveTreeUri by viewModel.selectiveOutputTreeUri.collectAsState()
+    val saveToStorage by viewModel.selectiveSaveToStorage.collectAsState()
     val selectiveProgress by viewModel.selectiveExtractProgress.collectAsState()
     val isSelectiveExtracting by viewModel.isSelectiveExtracting.collectAsState()
     val lastSelectiveResult by viewModel.lastSelectiveExtractResult.collectAsState()
     val isLogExpanded by viewModel.isLogExpanded.collectAsState()
 
     var showTargetPicker by remember { mutableStateOf(false) }
+    var showCancelSingle by remember { mutableStateOf(false) }
     var showImageFilePicker by remember { mutableStateOf(false) }
     var showZipFilePicker by remember { mutableStateOf(false) }
     var showCriticalConfirm by remember { mutableStateOf(false) }
@@ -170,22 +173,12 @@ fun PartitionTab(
                 )
 
                 if (isSelectiveExtracting) {
-                    LinearProgressIndicator(
-                        progress = { (selectiveProgress.percent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MiCyan
+                    UnpackProgressPanel(
+                        progress = selectiveProgress,
+                        formatBytes = viewModel::formatBytes,
+                        onCancel = viewModel::cancelSelectiveZipExtraction,
+                        title = "Extracting images"
                     )
-                    Text(
-                        text = selectiveProgress.currentFile.ifBlank { "Extracting..." },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MiCyan
-                    )
-                    OutlinedButton(
-                        onClick = viewModel::cancelSelectiveZipExtraction,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Cancel Extraction")
-                    }
                 } else {
                     Button(
                         onClick = { showZipFilePicker = true },
@@ -208,8 +201,10 @@ fun PartitionTab(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            val isTemporaryResult = summary.destinationDisplayPath == com.maheshtechnicals.mitoolplus.universal.script.RomZipExtractor.TEMPORARY_DESTINATION_LABEL
                             Text(
-                                text = "Extracted ${summary.savedFiles.size} image(s) to ${summary.destinationDisplayPath}",
+                                text = if (isTemporaryResult) "Extracted ${summary.savedFiles.size} image(s) for flashing - not saved to Downloads"
+                                else "Extracted ${summary.savedFiles.size} image(s) to ${summary.destinationDisplayPath}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StatusSuccess,
                                 fontWeight = FontWeight.SemiBold
@@ -220,8 +215,12 @@ fun PartitionTab(
                                     TextButton(onClick = { viewModel.loadExtractedImageForSingleFlash(firstImg) }) {
                                         Text("Load ${firstImg.fileName} to Flasher")
                                     }
-                                    TextButton(onClick = viewModel::clearLastSelectiveExtractResult) {
-                                        Text("Dismiss")
+                                    if (isTemporaryResult) {
+                                        TextButton(onClick = viewModel::deleteTemporaryImages) { Text("Delete") }
+                                    } else {
+                                        TextButton(onClick = viewModel::clearLastSelectiveExtractResult) {
+                                            Text("Dismiss")
+                                        }
                                     }
                                 }
                             }
@@ -314,9 +313,21 @@ fun PartitionTab(
                     ) { Text("View Steps for Resize & Flash") }
                 }
 
+                if (isFlashing) {
+                    OutlinedButton(
+                        onClick = { showCancelSingle = true },
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusDanger),
+                        border = BorderStroke(1.dp, StatusDanger.copy(alpha = 0.6f))
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Cancel flash")
+                    }
+                }
                 Button(
                     onClick = {
-                        onStartServiceNotice("Flashing $partitionName")
                         if (needsCriticalConfirm) showCriticalConfirm = true
                         else viewModel.flashSinglePartition()
                     },
@@ -345,6 +356,20 @@ fun PartitionTab(
             onClearLogs = viewModel::clearLogs,
             onShareLog = viewModel::shareLogFile,
             onMessage = onMessage
+        )
+    }
+
+    if (showCancelSingle) {
+        ConfirmRemoveDialog(
+            title = "Stop this flash?",
+            message = "The partition is only partly written. Flash it again before rebooting, or the phone may not boot.",
+            confirmLabel = "Stop flashing",
+            dismissLabel = "Keep flashing",
+            onConfirm = {
+                showCancelSingle = false
+                viewModel.cancelSingleFlash()
+            },
+            onDismiss = { showCancelSingle = false }
         )
     }
 
@@ -387,6 +412,8 @@ fun PartitionTab(
             errorMessage = zipError,
             outputFolderLabel = selectiveFolderLabel,
             isCustomOutputFolder = selectiveTreeUri != null,
+            saveToStorage = saveToStorage,
+            onSaveToStorageChange = viewModel::setSelectiveSaveToStorage,
             formatBytes = viewModel::formatBytes,
             onDismiss = viewModel::dismissZipPartitionExtractDialog,
             onChooseOutputFolder = { safOutputTreePicker.launch(null) },
@@ -414,7 +441,6 @@ fun PartitionTab(
                 acknowledgeLabel = "I reviewed these steps",
                 onDismiss = { confirmImageResize = false },
                 onConfirm = {
-                    onStartServiceNotice("Resize and flash ${review.tasks.last().partition}")
                     viewModel.startSingleImageResize(review)
                 }
             )

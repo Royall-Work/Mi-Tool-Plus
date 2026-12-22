@@ -46,6 +46,8 @@ fun ZipPartitionExtractorDialog(
     errorMessage: String?,
     outputFolderLabel: String,
     isCustomOutputFolder: Boolean,
+    saveToStorage: Boolean,
+    onSaveToStorageChange: (Boolean) -> Unit,
     formatBytes: (Long) -> String,
     onDismiss: () -> Unit,
     onChooseOutputFolder: () -> Unit,
@@ -125,8 +127,31 @@ fun ZipPartitionExtractorDialog(
                     }
                 }
 
-                // Output folder bar
+                // Save vs. use-only choice (issue #3): temporary images never touch Downloads.
                 Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.clickable { onSaveToStorageChange(!saveToStorage) }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = saveToStorage, onCheckedChange = onSaveToStorageChange)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Save extracted images to storage", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = if (saveToStorage) "Images are kept in the folder below."
+                                else "Use only: images stay in app storage for flashing and are not saved to Downloads.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Output folder bar
+                if (saveToStorage) Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                 ) {
@@ -389,7 +414,7 @@ fun ExtractedPartitionsDialog(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(filtered, key = { "${it.stem}:${it.fileName}" }) { item ->
+                        items(filtered.withIndex().toList(), key = { (index, it) -> "$index:${it.stem}:${it.fileName}" }) { (_, item) ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)

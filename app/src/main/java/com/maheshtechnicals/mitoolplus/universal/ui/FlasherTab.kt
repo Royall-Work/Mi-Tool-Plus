@@ -77,6 +77,12 @@ fun FlasherTab(
     val deviceInfo by viewModel.deviceInfo.collectAsState()
     val unknownOverride by viewModel.pendingUnknownOverride.collectAsState()
     val overrides by viewModel.partitionOverrides.collectAsState()
+    val extractedBytes by viewModel.extractedStorageBytes.collectAsState()
+    var showRemoveRom by remember { mutableStateOf(false) }
+    var showCleanup by remember { mutableStateOf(false) }
+    var showCancelFlash by remember { mutableStateOf(false) }
+    var removeOverrideId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(scriptName, isZipExtracting, isFlashingActive) { viewModel.refreshExtractedStorage() }
 
     var showRomPicker by remember { mutableStateOf(false) }
     var showInspectedDialog by remember { mutableStateOf(false) }
@@ -147,23 +153,41 @@ fun FlasherTab(
                         )
                     }
                     if (!scriptName.isNullOrBlank() && !isFlashingActive) {
-                        IconButton(onClick = viewModel::clearLoadedRom) {
+                        IconButton(onClick = { showRemoveRom = true }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Unload ROM")
                         }
                     }
                 }
 
                 if (isZipExtracting) {
-                    LinearProgressIndicator(
-                        progress = { (zipProgress.percent / 100f).coerceIn(0f, 1f) },
+                    UnpackProgressPanel(
+                        progress = zipProgress,
+                        formatBytes = viewModel::formatBytes,
+                        onCancel = viewModel::cancelRomExtraction
+                    )
+                } else if (extractedBytes > 0L && !isFlashingActive) {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        color = MiCyan
-                    )
-                    Text(
-                        text = zipProgress.currentFile.ifBlank { "Inspecting archive..." },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MiCyan
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Extracted files: ${viewModel.formatBytes(extractedBytes)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "Stored in app storage (Android/data). Cleaned automatically after a successful flash.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { showCleanup = true }) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Clean up")
+                        }
+                    }
                 }
 
                 Row(
@@ -451,7 +475,7 @@ fun FlasherTab(
                                                     contentDescription = "Remove",
                                                     modifier = Modifier
                                                         .size(16.dp)
-                                                        .clickable { viewModel.removePartitionOverride(item.id) }
+                                                        .clickable { removeOverrideId = item.id }
                                                 )
                                             }
                                         )
@@ -571,7 +595,7 @@ fun FlasherTab(
                 zipProgressFlow = viewModel.zipProgress,
                 onPause = viewModel::pauseExecution,
                 onResume = viewModel::resumeExecution,
-                onCancel = viewModel::cancelExecution
+                onCancel = { showCancelFlash = true }
             )
             OutlinedButton(
                 onClick = { showLiveTasksDialog = true },
@@ -600,6 +624,60 @@ fun FlasherTab(
             onClearLogs = viewModel::clearLogs,
             onShareLog = viewModel::shareLogFile,
             onMessage = onMessage
+        )
+    }
+
+    if (showCancelFlash) {
+        ConfirmRemoveDialog(
+            title = "Stop flashing?",
+            message = "The image being written right now stays partly written. The phone may not boot until the ROM is flashed again.",
+            confirmLabel = "Stop flashing",
+            dismissLabel = "Keep flashing",
+            onConfirm = {
+                showCancelFlash = false
+                viewModel.cancelExecution()
+            },
+            onDismiss = { showCancelFlash = false }
+        )
+    }
+    if (showRemoveRom) {
+        val romIsExtracted = sourceKind == "archive"
+        ConfirmRemoveDialog(
+            title = "Remove this ROM?",
+            message = "\"${scriptName}\" will be unloaded from the flasher. The original file is not touched.",
+            confirmLabel = "Remove",
+            checkboxLabel = if (romIsExtracted && extractedBytes > 0L)
+                "Also delete extracted files (${viewModel.formatBytes(extractedBytes)})" else null,
+            onConfirm = { alsoDelete ->
+                showRemoveRom = false
+                viewModel.clearLoadedRom(deleteExtractedFiles = alsoDelete)
+            },
+            onDismiss = { showRemoveRom = false }
+        )
+    }
+    if (showCleanup) {
+        ConfirmRemoveDialog(
+            title = "Clean up extracted files?",
+            message = "Deletes ${viewModel.formatBytes(extractedBytes)} of unpacked ROM images from app storage." +
+                if (sourceKind == "archive" && scriptName.isNotBlank()) " The loaded ROM will be unloaded; pick it again to re-extract." else "",
+            confirmLabel = "Delete",
+            onConfirm = {
+                showCleanup = false
+                viewModel.cleanExtractedFiles()
+            },
+            onDismiss = { showCleanup = false }
+        )
+    }
+    removeOverrideId?.let { id ->
+        val name = overrides.firstOrNull { it.id == id }?.fileName.orEmpty()
+        ConfirmRemoveDialog(
+            title = "Remove replacement file?",
+            message = "Stop using \"$name\" in place of the ROM's own image?",
+            onConfirm = {
+                removeOverrideId = null
+                viewModel.removePartitionOverride(id)
+            },
+            onDismiss = { removeOverrideId = null }
         )
     }
 
@@ -677,10 +755,20 @@ fun FlasherTab(
     pendingFlashPlan?.let { reviewed ->
         DestructiveConfirmDialog(
             title = "Review Destructive Steps",
-            message = reviewed.filter { it.isDestructive }.joinToString("\n") { "${it.id}. ${it.rawCommandLine}" },
+            message = buildString {
+                append("Device: ").append(deviceInfo?.productName?.takeIf { it.isNotBlank() } ?: "unknown")
+                append(" • Slot ").append(selectedSlot.uppercase()).append("\n")
+                append(reviewed.size).append(" steps, ").append(reviewed.count { it.isDestructive }).append(" destructive\n")
+                if (reviewed.any { CommandPolicy.touchesUserData(it.rawCommandLine) }) {
+                    append("\nALL USER DATA ON THE PHONE WILL BE ERASED.\n")
+                }
+                append("\n")
+                append(reviewed.filter { it.isDestructive }.joinToString("\n") { "${it.id}. ${it.rawCommandLine}" })
+            },
             confirmLabel = "Confirm & Flash",
-            requireAcknowledgeCheck = reviewed.requiresRomAcknowledgement(),
-            acknowledgeLabel = "I reviewed these steps",
+            requireAcknowledgeCheck = reviewed.requiresRomAcknowledgement() ||
+                reviewed.any { CommandPolicy.touchesUserData(it.rawCommandLine) },
+            acknowledgeLabel = "I checked the device and these steps",
             onDismiss = { pendingFlashPlan = null },
             onConfirm = {
                 onStartServiceNotice("Flashing ROM (${reviewed.size} steps)")
